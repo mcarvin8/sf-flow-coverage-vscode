@@ -9,6 +9,8 @@ Salesforce records which Flow elements each test method reached. This extension 
 
 It reads coverage with [sf-flow-coverage](https://github.com/mcarvin8/sf-flow-coverage), the CLI plugin that measures Flow coverage the way Salesforce does for deploying Flows as active.
 
+![A test class with labels above each test method, a Flow's diagram beside it, and the Flow Coverage sidebar](images/overview.png)
+
 <!-- TABLE OF CONTENTS -->
 <details>
   <summary>Table of Contents</summary>
@@ -38,10 +40,11 @@ Search for **SF Flow Coverage** in the Extensions view, or install the `.vsix` f
 
 Click **Flow Coverage** in the activity bar. The sidebar shows:
 
+<img src="images/sidebar.png" alt="The Flow Coverage sidebar with readiness, the open test's methods, the org's Flows, and drift from source" width="300">
+
 - **Readiness**: the org's Flow coverage as Salesforce calculates it for deploying Flows as active, against the threshold, and how many more Flows need a test. It's the same number as `sf flowcov readiness`.
 - **Open test**: when an Apex test class is open in the editor, each of its test methods with the Flows it runs and how many of their elements. Click a Flow to open its diagram as that test sees it.
 - **The org's Flows**, grouped as no test, partly covered, fully covered, and screen Flows, which no Apex test can run. Click a Flow to open its diagram with every test's coverage and the tests that run it.
-
 - **Drift from source**: the Flows whose active version in the org differs from the project's file (±), that are active in the org with no file (−), or that have an active file the org doesn't run (+), as `sf flowcov drift` reports them. It compares the org's latest snapshot in the [Flow ledger](https://github.com/mcarvin8/sf-flow-coverage/blob/main/docs/ledger.md), and the card says how old that snapshot is. Click a Flow to open its file.
 
 **Take snapshot** saves a snapshot of the org to the ledger, as `sf flowcov snapshot` does, and compares again. Commit it like any other file. **Check readiness**, or the refresh button in the sidebar's title bar, reads the coverage again.
@@ -49,6 +52,8 @@ Click **Flow Coverage** in the activity bar. The sidebar shows:
 ### Above each test
 
 Open an Apex test class. Above the class, a label names the org and how many of its test methods run Flows. Above each test method, a label names each Flow it runs and how many of its elements, for example `Account_Flow: 4 of 9 elements`, or says it runs none.
+
+![Labels above an Apex test class and each of its test methods](images/test-labels.png)
 
 Click a Flow's label to open its diagram beside the test:
 
