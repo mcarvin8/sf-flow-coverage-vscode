@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.0](https://github.com/mcarvin8/sf-flow-coverage-vscode/compare/v0.2.1...v0.3.0) (2026-12-13)
+
+
+### Features
+
+* mark each element of an open Flow file as run by a test or by none ([#14](https://github.com/mcarvin8/sf-flow-coverage-vscode/issues/14)) ([4101402](https://github.com/mcarvin8/sf-flow-coverage-vscode/commit/410140263b3fdd4d2b10f921002c9b49a0559367))
+* run tests in the org with code coverage, and refresh when they end ([#15](https://github.com/mcarvin8/sf-flow-coverage-vscode/issues/15)) ([4245b8b](https://github.com/mcarvin8/sf-flow-coverage-vscode/commit/4245b8ba276a37b6476dbcbb6a0e06f7a2959e9a))
+* scaffold tests for Flows with no test, and show coverage in the status bar ([#13](https://github.com/mcarvin8/sf-flow-coverage-vscode/issues/13)) ([42645b9](https://github.com/mcarvin8/sf-flow-coverage-vscode/commit/42645b929cec6f1fa29da7b9f63949363b205042))
+
+
+### Bug Fixes
+
+* stop the sidebar scrolling sideways, and add README screenshots ([#11](https://github.com/mcarvin8/sf-flow-coverage-vscode/issues/11)) ([a1c5060](https://github.com/mcarvin8/sf-flow-coverage-vscode/commit/a1c5060fa643159386f472d490eff16b2db93146))
+
 ## [0.2.1](https://github.com/mcarvin8/sf-flow-coverage-vscode/compare/v0.2.0...v0.2.1) (2026-12-13)
 
 
