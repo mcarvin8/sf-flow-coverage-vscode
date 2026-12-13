@@ -1,5 +1,6 @@
 import { ConfigAggregator, Org } from '@salesforce/core';
 import type { ConnectedOrg, Flowcov } from './core/coverage.js';
+import { orgTestRunner, type TestRunConnection } from './core/testRun.js';
 
 /** The org to read from: the setting, else the project's target-org (sf config). */
 export async function targetOrg(projectPath: string, setting: string | undefined): Promise<string | undefined> {
@@ -19,6 +20,7 @@ export async function connectOrg(aliasOrUsername: string): Promise<ConnectedOrg>
     orgId: org.getOrgId(),
     username: org.getUsername(),
     connection,
+    tests: orgTestRunner(connection as unknown as TestRunConnection),
   };
 }
 

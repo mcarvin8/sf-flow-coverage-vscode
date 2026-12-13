@@ -4,6 +4,7 @@ import type { DriftFlow, ReadinessResult, TestMethodCoverage } from 'sf-flow-cov
 import type { LedgerDrift } from './coverage.js';
 import { escapeHtml, webviewPage } from './diagramHtml.js';
 import { canScaffold, scaffoldableFlows } from './scaffold.js';
+import type { LastTestRun } from './testRun.js';
 
 /** The test class open in the editor, with each test method's coverage (undefined: it ran no Flow). */
 export type OpenTestClass = { name: string; methods: Array<{ name: string; coverage?: TestMethodCoverage }> };
@@ -19,6 +20,10 @@ export type SidebarState =
       /** The ledger comparison; undefined when it couldn't be read, with the reason in `driftError`. */
       drift?: LedgerDrift;
       driftError?: string;
+      /** When the org's tests last ran; undefined when that couldn't be read. */
+      lastRun?: LastTestRun;
+      /** Whether this window is running tests in the org. */
+      running?: boolean;
       /** The current time, in milliseconds, to say how old the snapshot is. */
       now: number;
     };
@@ -28,6 +33,8 @@ export type SidebarMessage =
   | { type: 'refresh' }
   | { type: 'takeSnapshot' }
   | { type: 'scaffold'; flowNames: string[] }
+  | { type: 'runLocalTests' }
+  | { type: 'runTestClass'; className: string }
   | { type: 'openFile'; path: string }
   | { type: 'openFlow'; flowName: string; counted: boolean }
   | { type: 'openTestFlow'; className: string; methodName: string; flowName: string };
@@ -53,7 +60,15 @@ export function ago(iso: string, now: number): string {
   return plural(Math.floor(hours / 24), 'day') + ' ago';
 }
 
-function readinessCard(org: string, report: ReadinessResult, snapshotAge?: string): string {
+/** When the org's tests last ran, so a stale number is visible. */
+function lastRunText(lastRun: LastTestRun | undefined, running: boolean | undefined, now: number): string {
+  if (running) return 'Running tests in the org…';
+  if (!lastRun) return '';
+  if (lastRun.running) return 'Tests are running in the org. Refresh when they finish.';
+  return lastRun.endTime ? `Tests last ran ${ago(lastRun.endTime, now)}` : 'No test runs in the org yet';
+}
+
+function readinessCard(org: string, report: ReadinessResult, snapshotAge?: string, lastRun = ''): string {
   const percent = report.salesforceCoveragePercent;
   const status = report.ready
     ? '<span class="good">✓ Ready to deploy as active</span>'
@@ -68,11 +83,12 @@ function readinessCard(org: string, report: ReadinessResult, snapshotAge?: strin
   <div class="headline"><span class="percent">${percent}%</span>${status}</div>
   ${bar(percent, report.threshold)}
   <div class="muted">${report.coveredFlows} of ${report.totalFlows} active counted Flows have a test${inactive} · threshold ${report.threshold}%${report.thresholdAssumed ? ' (assumed)' : ''}</div>
+  ${lastRun ? `<div class="muted last-run">${escapeHtml(lastRun)}</div>` : ''}
   ${warnings}
 </section>`;
 }
 
-function testClassSection(testClass: OpenTestClass): string {
+function testClassSection(testClass: OpenTestClass, running: boolean | undefined): string {
   const methods = testClass.methods
     .map(({ name, coverage }) => {
       const flows = coverage?.flows.length
@@ -97,6 +113,7 @@ function testClassSection(testClass: OpenTestClass): string {
     .join('');
   return `<details open class="group test-class">
   <summary><span>Open test · <span class="class-name">${escapeHtml(testClass.name)}</span></span><span class="count">${plural(testClass.methods.length, 'method')}</span></summary>
+  ${running ? '' : `<button class="link run" data-message="${data({ type: 'runTestClass', className: testClass.name })}" title="Run ${escapeHtml(testClass.name)} in the org with code coverage, then refresh">▶ Run with coverage</button>`}
   ${methods}
 </details>`;
 }
@@ -246,6 +263,8 @@ const CSS = `
     .icon:hover, .link:hover { background: var(--vscode-list-hoverBackground); color: var(--vscode-textLink-activeForeground); }
     .icon:focus-visible, .link:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
     .link { display: block; margin: 2px 0 0 12px; }
+    .link.run { margin: 0 0 4px 0; }
+    .last-run { margin-top: 4px; }
     .row .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .count { color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; }
     .row.flow .bar { flex-basis: 100%; height: 4px; margin: 2px 0 0; }
@@ -282,8 +301,9 @@ export function sidebarHtml(state: SidebarState, assets: { cspSource: string; no
         state.org,
         state.report,
         state.drift?.snapshot ? ago(state.drift.snapshot.takenAt, state.now) : undefined,
+        lastRunText(state.lastRun, state.running, state.now),
       ),
-      state.testClass ? testClassSection(state.testClass) : '',
+      state.testClass ? testClassSection(state.testClass, state.running) : '',
       flowGroups(state.report),
       driftGroup(state.drift, state.driftError),
     ].join('\n');
@@ -295,8 +315,13 @@ export function sidebarHtml(state: SidebarState, assets: { cspSource: string; no
     if (target) vscode.postMessage(JSON.parse(target.dataset.message));
   });
 </script>`;
+  const running = state.kind === 'ready' && state.running;
+  const runLocal = running
+    ? ''
+    : `<button class="secondary" data-message="${data({ type: 'runLocalTests' })}" title="Run every local test in the org with code coverage, then refresh">Run local tests</button>`;
   const actions = `<div class="actions">
   <button data-message="${data({ type: 'takeSnapshot' })}" title="Save a snapshot of the org to the ledger, as sf flowcov snapshot does">Take snapshot</button>
+  ${runLocal}
   <button class="secondary" data-message="${data({ type: 'refresh' })}">Check readiness</button>
 </div>`;
   return webviewPage('Flow Coverage', `${body}\n${actions}\n${script}`, assets, CSS);

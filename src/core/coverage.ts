@@ -17,6 +17,7 @@ import type {
   TestMethodCoverage,
   TestMethodFlow,
 } from 'sf-flow-coverage' with { 'resolution-mode': 'import' };
+import type { LastTestRun, TestRunner } from './testRun.js';
 
 /** What the extension reads from the org: sf-flow-coverage's OrgCoverageSource. */
 export type CoverageApi = CoverageSource &
@@ -33,6 +34,8 @@ export type ConnectedOrg = {
   orgId: string;
   username?: string;
   connection: TakeSnapshotOptions['connection'] & ScaffoldConnection;
+  /** Runs Apex tests in the org. */
+  tests: TestRunner;
 };
 
 /** The parts of sf-flow-coverage that turn what the org reports into reports, diagrams and snapshots. */
@@ -107,6 +110,7 @@ export class TestCoverageCache {
   private readonly reports = new Map<string, Promise<ReadinessResult>>();
   private readonly drifts = new Map<string, Promise<LedgerDrift>>();
   private readonly fileCoverages = new Map<string, Promise<FlowFileCoverageReport>>();
+  private readonly lastRuns = new Map<string, Promise<LastTestRun>>();
 
   public constructor(
     private readonly org: () => Promise<ConnectedOrg>,
@@ -135,6 +139,16 @@ export class TestCoverageCache {
       const [api, flowcov] = await Promise.all([this.api(), this.flowcov()]);
       return flowcov.buildReadinessReport({ source: api });
     });
+  }
+
+  /** When the org's last test run ended, or that one is running. */
+  public lastRun(): Promise<LastTestRun> {
+    return remember(this.lastRuns, '', async () => (await this.org()).tests.lastRun());
+  }
+
+  /** The org's test runner. */
+  public async tests(): Promise<TestRunner> {
+    return (await this.org()).tests;
   }
 
   /** The org's element coverage on each of the project's Flow files, once until a Flow file changes. */
@@ -202,6 +216,7 @@ ${projectDir}`,
     this.reports.clear();
     this.drifts.clear();
     this.fileCoverages.clear();
+    this.lastRuns.clear();
   }
 
   /** The Flow as the test method sees it, with its diagram. Undefined when the method didn't run the Flow. */

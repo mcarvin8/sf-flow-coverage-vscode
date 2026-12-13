@@ -63,9 +63,22 @@ Click a Flow's label to open its diagram beside the test:
 | 🔷 | Only other tests run it. |
 | ❌ | No test runs it. |
 
-The labels and the sidebar show the coverage the org recorded at the last test run with code coverage. After running tests again, click the label above the class, or run **SF Flow Coverage: Refresh**.
+The labels and the sidebar show the coverage the org recorded at the last test run with code coverage. The readiness card says when the org's tests last ran. To update the coverage, [run the tests from VS Code](#run-tests), or run them another way and then click the label above the class, or run **SF Flow Coverage: Refresh**.
 
 Each method's Flows are each Flow's active version, or its latest version when none is active.
+
+### Run tests
+
+Run tests in the org with code coverage without leaving VS Code, so the coverage isn't stale:
+
+- **Run with coverage**, beside the label above a test class or under the sidebar's Open test, runs that class.
+- **Run local tests** in the sidebar, or **SF Flow Coverage: Run Local Tests with Coverage**, runs every test in the org except managed packages', as `sf apex run test --test-level RunLocalTests --code-coverage` does.
+
+![A test class running from VS Code, with its progress and a Cancel button](images/run-tests.png)
+
+A notification shows how many test methods have run, with **Cancel** to abort the tests that haven't. When the run ends, the labels, the sidebar, the Flow file marks, and the status bar update with the new coverage. Tests that failed are listed in the output panel.
+
+Running every local test asks first, since it can take a long time and replaces the org's coverage with this run's. In production, any run asks first.
 
 ### Scaffold a test
 

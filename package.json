@@ -75,6 +75,14 @@
       {
         "command": "sfFlowCoverage.showFlow",
         "title": "SF Flow Coverage: Show Flow Coverage Diagram"
+      },
+      {
+        "command": "sfFlowCoverage.runLocalTests",
+        "title": "SF Flow Coverage: Run Local Tests with Coverage"
+      },
+      {
+        "command": "sfFlowCoverage.runTestClass",
+        "title": "SF Flow Coverage: Run Test Class with Coverage"
       }
     ],
     "menus": {
@@ -85,6 +93,10 @@
         },
         {
           "command": "sfFlowCoverage.showFlow",
+          "when": "false"
+        },
+        {
+          "command": "sfFlowCoverage.runTestClass",
           "when": "false"
         }
       ],
