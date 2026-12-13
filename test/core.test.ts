@@ -197,11 +197,16 @@ function fakeApi(overrides: Partial<CoverageApi> = {}): CoverageApi {
   } as CoverageApi;
 }
 
+const runner = {
+  lastRun: vi.fn(async () => ({ endTime: '2026-12-13T09:00:00Z', running: false })),
+} as unknown as ConnectedOrg['tests'];
+
 const connected = (api: CoverageApi): ConnectedOrg => ({
   api,
   orgId: '00D000000000001AAA',
   username: 'ada@example.com',
   connection: { instanceUrl: 'https://example.my.salesforce.com' } as ConnectedOrg['connection'],
+  tests: runner,
 });
 
 const snapshotAt = (takenAt: string) => ({ takenAt, trigger: 'ci' }) as LedgerSnapshot;
@@ -390,6 +395,17 @@ describe('TestCoverageCache', () => {
     cache.clear();
     await cache.fileCoverage('/p');
     expect(flowcov.buildFlowFileCoverage).toHaveBeenCalledTimes(3);
+  });
+
+  it("reads when the org's tests last ran once, until cleared, and gives the org's test runner", async () => {
+    const cache = cacheWith();
+    expect(await cache.lastRun()).toEqual({ endTime: '2026-12-13T09:00:00Z', running: false });
+    await cache.lastRun();
+    expect(runner.lastRun).toHaveBeenCalledTimes(1);
+    cache.clear();
+    await cache.lastRun();
+    expect(runner.lastRun).toHaveBeenCalledTimes(2);
+    expect(await cache.tests()).toBe(runner);
   });
 
   it("scaffolds tests with the org's readers, as sf flowcov scaffold --target-org does", async () => {
@@ -892,5 +908,33 @@ describe('flowFileMarks', () => {
       'dev has no active version of Intake_Screen that counts toward Flow coverage.',
     );
     expect(flowFileMarks(fileReport(), 'classes/A.cls', 'dev')).toBeUndefined();
+  });
+});
+
+describe('sidebar test runs', () => {
+  const assets = { cspSource: 'vscode-resource:', nonce: 'n0nce' };
+  const testClass = { name: 'AccountFlowTest', methods: [{ name: 'createsTask' }] };
+  const ready = (extra: object) =>
+    sidebarHtml({ kind: 'ready', org: 'dev', report: report(), now: NOW, ...extra }, assets);
+  const messages = (html: string) =>
+    [...html.matchAll(/data-message="([^"]*)"/g)].map((m) => JSON.parse((m[1] ?? '').replace(/&quot;/g, '"')));
+
+  it('says when the tests last ran, and offers to run the open class and the local tests', () => {
+    const html = ready({ testClass, lastRun: { endTime: '2026-12-13T09:00:00Z', running: false } });
+    expect(html).toContain('<div class="muted last-run">Tests last ran 3h ago</div>');
+    expect(html).toContain('>▶ Run with coverage</button>');
+    expect(html).toContain('>Run local tests</button>');
+    expect(messages(html)).toContainEqual({ type: 'runTestClass', className: 'AccountFlowTest' });
+    expect(messages(html)).toContainEqual({ type: 'runLocalTests' });
+  });
+
+  it('says when tests are running, here or elsewhere, and hides the run buttons while this window runs them', () => {
+    const here = ready({ testClass, running: true, lastRun: { running: true } });
+    expect(here).toContain('Running tests in the org…');
+    expect(here).not.toContain('Run with coverage');
+    expect(here).not.toContain('Run local tests');
+    expect(ready({ lastRun: { running: true } })).toContain('Tests are running in the org. Refresh when they finish.');
+    expect(ready({ lastRun: { running: false } })).toContain('No test runs in the org yet');
+    expect(ready({})).not.toContain('class="muted last-run"');
   });
 });

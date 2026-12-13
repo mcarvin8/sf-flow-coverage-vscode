@@ -9,6 +9,7 @@ import { classLens, methodLenses } from './core/lenses.js';
 import { canScaffold, scaffoldableFlows, scaffoldSummary } from './core/scaffold.js';
 import { type OpenTestClass, type SidebarMessage, type SidebarState, sidebarHtml } from './core/sidebar.js';
 import { type StatusBarView, statusBarMessage, statusBarView } from './core/statusBar.js';
+import { failureLines, outcomeText, progressText, runTests, type TestRunRequest } from './core/testRun.js';
 import { connectOrg, flowcov, targetOrg } from './org.js';
 
 const NAME = 'SF Flow Coverage';
@@ -18,6 +19,8 @@ let extensionUri: vscode.Uri;
 /** One reader per workspace folder, made on first use and dropped on refresh or a settings change. */
 const caches = new Map<string, { org: string; cache: TestCoverageCache }>();
 const coverageChanged = new vscode.EventEmitter<void>();
+/** Workspace folders this window is running tests for, so a second run isn't started on top. */
+const running = new Set<string>();
 
 /** No org is set for the folder: not an error to flag in the status bar, since the project may not use one. */
 class NoOrgError extends Error {}
@@ -45,6 +48,17 @@ export function activate(context: vscode.ExtensionContext): void {
     ),
     vscode.commands.registerCommand('sfFlowCoverage.refresh', refresh),
     vscode.commands.registerCommand('sfFlowCoverage.scaffoldTests', pickAndScaffold),
+    vscode.commands.registerCommand('sfFlowCoverage.runLocalTests', async () => {
+      const folder = currentFolder();
+      if (!folder) {
+        vscode.window.showErrorMessage(`${NAME}: open a Salesforce DX project folder.`);
+        return;
+      }
+      await runInOrg(folder, { kind: 'local' });
+    }),
+    vscode.commands.registerCommand('sfFlowCoverage.runTestClass', (folder: string, className: string) =>
+      runInOrg(folderOf(vscode.Uri.parse(folder)), { kind: 'classes', classNames: [className] }),
+    ),
     vscode.commands.registerCommand('sfFlowCoverage.showDiagram', (folder: string, ...ref: [string, string, string]) =>
       showTestFlow(vscode.Uri.parse(folder), ...ref),
     ),
@@ -160,8 +174,27 @@ class Sidebar implements vscode.WebviewViewProvider {
           (value) => ({ value, error: undefined }),
           (error: unknown) => ({ value: undefined, error: log('Drift', error) }),
         );
-        const [report, testClass, ledger] = await Promise.all([cache.readiness(), openTestClass(cache), drift]);
-        show({ kind: 'ready', org, report, testClass, drift: ledger.value, driftError: ledger.error, now: Date.now() });
+        const lastRun = cache.lastRun().catch((error: unknown) => {
+          log('Last test run', error);
+          return undefined;
+        });
+        const [report, testClass, ledger, last] = await Promise.all([
+          cache.readiness(),
+          openTestClass(cache),
+          drift,
+          lastRun,
+        ]);
+        show({
+          kind: 'ready',
+          org,
+          report,
+          testClass,
+          drift: ledger.value,
+          driftError: ledger.error,
+          lastRun: last,
+          running: running.has(folder.uri.toString()),
+          now: Date.now(),
+        });
       } finally {
         clearTimeout(loading);
       }
@@ -180,6 +213,12 @@ class Sidebar implements vscode.WebviewViewProvider {
         break;
       case 'scaffold':
         scaffold(folder, message.flowNames);
+        break;
+      case 'runLocalTests':
+        runInOrg(folder, { kind: 'local' });
+        break;
+      case 'runTestClass':
+        runInOrg(folder, { kind: 'classes', classNames: [message.className] });
         break;
       case 'openFile':
         vscode.window.showTextDocument(vscode.Uri.joinPath(folder.uri, message.path));
@@ -257,6 +296,71 @@ class StatusBar implements vscode.Disposable {
 
   public dispose(): void {
     this.item.dispose();
+  }
+}
+
+/** Asks before running tests: always for every local test, and for any run in production. */
+async function confirmRun(org: string, request: TestRunRequest, production: boolean, what: string): Promise<boolean> {
+  if (request.kind === 'classes' && !production) return true;
+  const where = production ? `${org} is a production org. ` : '';
+  const detail =
+    request.kind === 'local'
+      ? "Every local test runs, which can take a long time, and the org's Apex and Flow coverage is replaced with this run's."
+      : "The org's coverage of the classes and Flows this test runs is replaced with this run's.";
+  const run = production ? 'Run in production' : 'Run local tests';
+  const choice = await vscode.window.showWarningMessage(`${where}Run ${what} in ${org}?`, { modal: true, detail }, run);
+  return choice === run;
+}
+
+/** Runs tests in the org with code coverage, shows their progress, and refreshes the coverage when they end. */
+async function runInOrg(folder: vscode.WorkspaceFolder, request: TestRunRequest): Promise<void> {
+  const key = folder.uri.toString();
+  const what = request.kind === 'local' ? 'the local tests' : request.classNames.join(', ');
+  if (running.has(key)) {
+    vscode.window.showInformationMessage(`${NAME}: tests are already running for this project. Wait for them to end.`);
+    return;
+  }
+  try {
+    const { org, cache } = await cacheFor(folder);
+    const tests = await cache.tests();
+    if (!(await confirmRun(org, request, await tests.isProduction(), what))) return;
+    running.add(key);
+    coverageChanged.fire();
+    let outcome: Awaited<ReturnType<typeof runTests>>;
+    try {
+      outcome = await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: `${NAME}: running ${what} in ${org}`,
+          cancellable: true,
+        },
+        (progress, token) =>
+          runTests(tests, request, {
+            wait: (ms) => new Promise((done) => setTimeout(done, ms)),
+            cancelled: () => token.isCancellationRequested,
+            onProgress: (p) => progress.report({ message: progressText(p) }),
+          }),
+      );
+    } finally {
+      running.delete(key);
+      refresh();
+    }
+    const lines = failureLines(outcome.failures);
+    if (lines.length) {
+      output.appendLine(`${new Date().toLocaleTimeString()} Tests that didn't pass in ${org} (job ${outcome.jobId}):`);
+      for (const line of lines) output.appendLine(`  ${line}`);
+    }
+    const { message, warning } = outcomeText(outcome, what);
+    const items = lines.length ? ['Show Output'] : [];
+    const shown = warning
+      ? vscode.window.showWarningMessage(`${NAME}: ${message}`, ...items)
+      : vscode.window.showInformationMessage(`${NAME}: ${message}`, ...items);
+    shown.then((choice) => {
+      if (choice) output.show();
+    });
+  } catch (error) {
+    const message = log('Test run', error);
+    vscode.window.showErrorMessage(`${NAME}: the tests couldn't be run. ${message}`);
   }
 }
 
@@ -460,6 +564,12 @@ class FlowCoverageLenses implements vscode.CodeLensProvider {
         title: header.title,
         tooltip: header.tooltip,
         command: 'sfFlowCoverage.refresh',
+      }),
+      new vscode.CodeLens(at(testClass.line), {
+        title: running.has(folder.uri.toString()) ? '$(sync~spin) Running tests…' : '$(play) Run with coverage',
+        tooltip: `Run ${testClass.name} in ${org} with code coverage, then refresh`,
+        command: running.has(folder.uri.toString()) ? '' : 'sfFlowCoverage.runTestClass',
+        arguments: [folder.uri.toString(), testClass.name],
       }),
     ];
     for (const method of testClass.methods) {
