@@ -12,8 +12,11 @@ updates:
       - dependency-type: "direct"
     # @types/vscode must match engines.vscode (the oldest VS Code supported), or vsce package fails.
     # Raise both together by hand when dropping support for older VS Code versions.
+    # @salesforce/core must match the version sf-flow-coverage uses, so the extension and the plugin share one copy.
+    # Raise it by hand together with an sf-flow-coverage release that uses the same version.
     ignore:
       - dependency-name: "@types/vscode"
+      - dependency-name: "@salesforce/core"
     groups:
       npm:
         patterns:
