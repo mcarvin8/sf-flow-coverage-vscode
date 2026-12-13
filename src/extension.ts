@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import { resolve } from 'node:path';
+import { relative, resolve } from 'node:path';
 import * as vscode from 'vscode';
 import { findTestClass } from './core/apexTests.js';
 import { type ConnectedOrg, TestCoverageCache } from './core/coverage.js';
 import { diagramHtml, flowHtml, type WebviewAssets } from './core/diagramHtml.js';
+import { type FlowFileMarks, flowFileMarks } from './core/flowMarks.js';
 import { classLens, methodLenses } from './core/lenses.js';
 import { canScaffold, scaffoldableFlows, scaffoldSummary } from './core/scaffold.js';
 import { type OpenTestClass, type SidebarMessage, type SidebarState, sidebarHtml } from './core/sidebar.js';
@@ -26,10 +27,17 @@ export function activate(context: vscode.ExtensionContext): void {
   extensionUri = context.extensionUri;
   const sidebar = new Sidebar();
   const statusBar = new StatusBar();
+  const flowFiles = new FlowFileMarker(context.extensionUri);
   context.subscriptions.push(
     output,
     coverageChanged,
     statusBar,
+    flowFiles,
+    vscode.languages.registerCodeLensProvider({ scheme: 'file', pattern: '**/*.flow-meta.xml' }, new FlowFileLenses()),
+    vscode.commands.registerCommand('sfFlowCoverage.showFlow', (folder: string, flowName: string) =>
+      showFlow(vscode.Uri.parse(folder), flowName, true),
+    ),
+    vscode.window.onDidChangeVisibleTextEditors((editors) => flowFiles.update(editors)),
     vscode.window.registerWebviewViewProvider('sfFlowCoverage.sidebar', sidebar),
     vscode.languages.registerCodeLensProvider(
       [{ language: 'apex' }, { scheme: 'file', pattern: '**/*.cls' }],
@@ -49,16 +57,18 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.workspace.onDidSaveTextDocument((document) => {
       if (/\.flow-meta\.xml$/i.test(document.fileName)) {
-        for (const { cache } of caches.values()) cache.clearDrift();
-        sidebar.update();
+        for (const { cache } of caches.values()) cache.clearFlowFiles();
+        coverageChanged.fire();
       } else if (document === vscode.window.activeTextEditor?.document) sidebar.update();
     }),
     coverageChanged.event(() => {
       sidebar.update();
       statusBar.update();
+      flowFiles.update();
     }),
   );
   statusBar.update();
+  flowFiles.update();
 }
 
 function refresh(): void {
@@ -247,6 +257,92 @@ class StatusBar implements vscode.Disposable {
 
   public dispose(): void {
     this.item.dispose();
+  }
+}
+
+/** The org's coverage of a Flow file open in an editor; undefined when it isn't one or has no org. */
+async function marksFor(document: vscode.TextDocument): Promise<FlowFileMarks | undefined> {
+  if (!/\.flow-meta\.xml$/i.test(document.fileName) || document.uri.scheme !== 'file') return undefined;
+  const folder = vscode.workspace.getWorkspaceFolder(document.uri);
+  if (!folder || !vscode.workspace.getConfiguration('sfFlowCoverage', folder).get<boolean>('flowFileMarks', true)) {
+    return undefined;
+  }
+  const { org, cache } = await cacheFor(folder);
+  const report = await cache.fileCoverage(folder.uri.fsPath);
+  return flowFileMarks(report, relative(folder.uri.fsPath, document.uri.fsPath), org);
+}
+
+/** Marks each element of an open Flow file in the gutter: run by a test, or by none. */
+class FlowFileMarker implements vscode.Disposable {
+  private readonly covered: vscode.TextEditorDecorationType;
+  private readonly uncovered: vscode.TextEditorDecorationType;
+
+  public constructor(extensionUri: vscode.Uri) {
+    const style = (icon: string, color: string): vscode.DecorationRenderOptions => ({
+      gutterIconPath: vscode.Uri.joinPath(extensionUri, 'images', icon),
+      gutterIconSize: 'contain',
+      overviewRulerColor: new vscode.ThemeColor(color),
+      overviewRulerLane: vscode.OverviewRulerLane.Left,
+    });
+    this.covered = vscode.window.createTextEditorDecorationType(style('gutter-covered.svg', 'testing.iconPassed'));
+    this.uncovered = vscode.window.createTextEditorDecorationType(style('gutter-uncovered.svg', 'testing.iconFailed'));
+  }
+
+  public update(editors: readonly vscode.TextEditor[] = vscode.window.visibleTextEditors): void {
+    for (const editor of editors) {
+      if (!/\.flow-meta\.xml$/i.test(editor.document.fileName)) continue;
+      marksFor(editor.document).then(
+        (marks) => this.draw(editor, marks),
+        (error: unknown) => {
+          if (!(error instanceof NoOrgError)) log(`Marks on ${editor.document.fileName}`, error);
+          this.draw(editor, undefined);
+        },
+      );
+    }
+  }
+
+  private draw(editor: vscode.TextEditor, marks: FlowFileMarks | undefined): void {
+    const options = (list: FlowFileMarks['covered']) =>
+      list.map((mark) => ({ range: new vscode.Range(mark.line, 0, mark.line, 0), hoverMessage: mark.hover }));
+    editor.setDecorations(this.covered, options(marks?.covered ?? []));
+    editor.setDecorations(this.uncovered, options(marks?.uncovered ?? []));
+  }
+
+  public dispose(): void {
+    this.covered.dispose();
+    this.uncovered.dispose();
+  }
+}
+
+/** A summary above a Flow file: how many of its elements tests run. Click it to open the diagram. */
+class FlowFileLenses implements vscode.CodeLensProvider {
+  public readonly onDidChangeCodeLenses = coverageChanged.event;
+
+  public async provideCodeLenses(document: vscode.TextDocument): Promise<vscode.CodeLens[]> {
+    const top = new vscode.Range(0, 0, 0, 0);
+    try {
+      const marks = await marksFor(document);
+      const folder = vscode.workspace.getWorkspaceFolder(document.uri);
+      if (!marks || !folder) return [];
+      return [
+        new vscode.CodeLens(top, {
+          title: marks.title,
+          tooltip: marks.tooltip,
+          command: marks.counted ? 'sfFlowCoverage.showFlow' : '',
+          arguments: marks.counted ? [folder.uri.toString(), marks.flowName] : undefined,
+        }),
+      ];
+    } catch (error) {
+      if (error instanceof NoOrgError) return [];
+      const message = log(document.fileName, error);
+      return [
+        new vscode.CodeLens(top, {
+          title: "Flow coverage couldn't be read. Click to retry",
+          tooltip: message,
+          command: 'sfFlowCoverage.refresh',
+        }),
+      ];
+    }
   }
 }
 

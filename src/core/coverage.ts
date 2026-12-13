@@ -4,6 +4,8 @@ import type {
   DriftResult,
   FlowCoverage,
   FlowDiagramGraph,
+  FlowFileCoverageOptions,
+  FlowFileCoverageReport,
   LedgerSnapshot,
   ReadinessResult,
   ScaffoldOptions,
@@ -47,6 +49,8 @@ export type Flowcov = {
   scaffoldTests(options: ScaffoldOptions): Promise<ScaffoldResult>;
   orgScaffoldReaders(connection: ScaffoldConnection): ScaffoldOrgReaders;
   buildReadinessReport(options: { source: CoverageSource }): Promise<ReadinessResult>;
+  /** Element coverage mapped onto the project's Flow files, as `sf flowcov transform` maps it. */
+  buildFlowFileCoverage(options: FlowFileCoverageOptions): Promise<FlowFileCoverageReport>;
   /** Each element run by a test or not. */
   coverageDiagram(graph: FlowDiagramGraph, coveredElementNames: readonly string[]): string | undefined;
   /** Each element run by this test, only by other tests, or by none. */
@@ -102,6 +106,7 @@ export class TestCoverageCache {
   private readonly classes = new Map<string, Promise<TestMethodCoverage[]>>();
   private readonly reports = new Map<string, Promise<ReadinessResult>>();
   private readonly drifts = new Map<string, Promise<LedgerDrift>>();
+  private readonly fileCoverages = new Map<string, Promise<FlowFileCoverageReport>>();
 
   public constructor(
     private readonly org: () => Promise<ConnectedOrg>,
@@ -129,6 +134,14 @@ export class TestCoverageCache {
     return remember(this.reports, '', async () => {
       const [api, flowcov] = await Promise.all([this.api(), this.flowcov()]);
       return flowcov.buildReadinessReport({ source: api });
+    });
+  }
+
+  /** The org's element coverage on each of the project's Flow files, once until a Flow file changes. */
+  public fileCoverage(projectDir: string): Promise<FlowFileCoverageReport> {
+    return remember(this.fileCoverages, projectDir, async () => {
+      const [api, flowcov] = await Promise.all([this.api(), this.flowcov()]);
+      return flowcov.buildFlowFileCoverage({ source: api, projectDir });
     });
   }
 
@@ -178,15 +191,17 @@ ${projectDir}`,
     return flowcov.scaffoldTests({ flowNames, projectDir, ...flowcov.orgScaffoldReaders(org.connection) });
   }
 
-  /** Forgets the drift comparison, after a Flow file changes. */
-  public clearDrift(): void {
+  /** Forgets what was read from the project's Flow files (drift and element lines), after one changes. */
+  public clearFlowFiles(): void {
     this.drifts.clear();
+    this.fileCoverages.clear();
   }
 
   public clear(): void {
     this.classes.clear();
     this.reports.clear();
     this.drifts.clear();
+    this.fileCoverages.clear();
   }
 
   /** The Flow as the test method sees it, with its diagram. Undefined when the method didn't run the Flow. */

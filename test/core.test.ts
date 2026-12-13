@@ -3,6 +3,7 @@ import type {
   DriftResult,
   FlowCoverage,
   FlowDiagramGraph,
+  FlowFileCoverageReport,
   LedgerSnapshot,
   ReadinessResult,
   ScaffoldResult,
@@ -19,6 +20,7 @@ import {
   type TestFlowView,
 } from '../src/core/coverage.js';
 import { diagramHtml, escapeHtml, flowHtml } from '../src/core/diagramHtml.js';
+import { flowFileMarks, flowNameOf } from '../src/core/flowMarks.js';
 import { classLens, methodLenses } from '../src/core/lenses.js';
 import { canScaffold, scaffoldableFlows, scaffoldSummary } from '../src/core/scaffold.js';
 import { ago, sidebarHtml } from '../src/core/sidebar.js';
@@ -207,6 +209,31 @@ const snapshotAt = (takenAt: string) => ({ takenAt, trigger: 'ci' }) as LedgerSn
 const driftResult = (flows: DriftFlow[]): DriftResult =>
   ({ flows, drifted: flows.some((f) => f.status !== 'matches'), warnings: [] }) as unknown as DriftResult;
 
+const fileReport = (overrides: Partial<FlowFileCoverageReport> = {}): FlowFileCoverageReport => ({
+  files: [
+    {
+      flowName: 'Account_Flow',
+      path: 'force-app/main/default/flows/Account_Flow.flow-meta.xml',
+      lines: [
+        { line: 12, covered: true, element: 'Set_Rating', type: 'assignment' },
+        { line: 30, covered: false, element: 'Is_Banking', type: 'decision' },
+        { line: 51, covered: true, element: 'Update_Account', type: 'recordUpdate' },
+      ],
+    },
+    {
+      flowName: 'Lead_Flow',
+      path: 'force-app/main/default/flows/Lead_Flow.flow-meta.xml',
+      lines: [{ line: 9, covered: false, element: 'Assign', type: 'assignment' }],
+    },
+  ],
+  skipped: [{ flowName: 'Case_Flow', reason: 'The org did not report which elements tests ran.' }],
+  warnings: [
+    'No Flow coverage recorded.',
+    'Account_Flow: force-app/main/default/flows/Account_Flow.flow-meta.xml has 3 elements, but version 4 in the org has 4. Its line coverage may be off; retrieve or deploy the Flow so they match.',
+  ],
+  ...overrides,
+});
+
 const readers = {
   describe: vi.fn(),
   validationRules: vi.fn(),
@@ -240,6 +267,7 @@ function fakeFlowcov(overrides: Partial<Flowcov> = {}): Flowcov {
     driftFromSource: vi.fn(() => driftResult([{ flowName: 'A', status: 'differs' }])),
     takeSnapshot: vi.fn(async () => ({ snapshot: snapshotAt('2026-12-13T11:00:00Z'), file: 'ledger/x.json' })),
     scaffoldTests: vi.fn(async () => scaffoldResult()),
+    buildFlowFileCoverage: vi.fn(async () => fileReport()),
     orgScaffoldReaders: vi.fn(() => readers),
     ...overrides,
   };
@@ -310,7 +338,7 @@ describe('TestCoverageCache', () => {
     });
     await cache.drift('/p/flow-ledger', '/p');
     expect(flowcov.readSnapshots).toHaveBeenCalledTimes(1);
-    cache.clearDrift();
+    cache.clearFlowFiles();
     await cache.drift('/p/flow-ledger', '/p');
     expect(flowcov.readSnapshots).toHaveBeenCalledTimes(2);
   });
@@ -344,6 +372,24 @@ describe('TestCoverageCache', () => {
     });
     await cache.drift('l', 'p');
     expect(flowcov.readSnapshots).toHaveBeenCalledTimes(2);
+  });
+
+  it("maps element coverage onto the project's Flow files once, until a Flow file changes", async () => {
+    const flowcov = fakeFlowcov();
+    const api = fakeApi();
+    const cache = new TestCoverageCache(
+      async () => connected(api),
+      async () => flowcov,
+    );
+    expect(await cache.fileCoverage('/p')).toEqual(fileReport());
+    await cache.fileCoverage('/p');
+    expect(flowcov.buildFlowFileCoverage).toHaveBeenCalledTimes(1);
+    expect(flowcov.buildFlowFileCoverage).toHaveBeenCalledWith({ source: api, projectDir: '/p' });
+    cache.clearFlowFiles();
+    await cache.fileCoverage('/p');
+    cache.clear();
+    await cache.fileCoverage('/p');
+    expect(flowcov.buildFlowFileCoverage).toHaveBeenCalledTimes(3);
   });
 
   it("scaffolds tests with the org's readers, as sf flowcov scaffold --target-org does", async () => {
@@ -787,5 +833,64 @@ describe('scaffolding from the sidebar and the Flow page', () => {
     expect(html).toContain('<script nonce="n0nce">');
     expect(flowHtml(uncovered, true, assets)).not.toContain('Scaffold');
     expect(flowHtml({ flow: allTests }, true, assets, true)).not.toContain('Scaffold an Apex test');
+  });
+});
+
+describe('flowFileMarks', () => {
+  it('names the Flow from its file', () => {
+    expect(flowNameOf(String.raw`force-app\flows\Account_Flow.flow-meta.xml`)).toBe('Account_Flow');
+    expect(flowNameOf('classes/A.cls')).toBeUndefined();
+  });
+
+  it('marks each element run by a test or by none, with a summary and the warnings about this Flow', () => {
+    const marks = flowFileMarks(
+      fileReport(),
+      String.raw`force-app\main\default\flows\account_flow.flow-meta.xml`,
+      'dev',
+    );
+    expect(marks).toEqual({
+      flowName: 'Account_Flow',
+      covered: [
+        { line: 11, hover: '✅ Assignment Set_Rating: run by a test in dev' },
+        { line: 50, hover: '✅ Record Update Update_Account: run by a test in dev' },
+      ],
+      uncovered: [{ line: 29, hover: '❌ Decision Is_Banking: run by no test in dev' }],
+      title: '⚠ Flow coverage: tests run 2 of 3 elements in dev',
+      tooltip:
+        'The org recorded this coverage at the last test run with code coverage. Click to open the Flow diagram.\n\n⚠ force-app/main/default/flows/Account_Flow.flow-meta.xml has 3 elements, but version 4 in the org has 4. Its line coverage may be off; retrieve or deploy the Flow so they match.',
+      counted: true,
+    });
+  });
+
+  it('says when no test runs the Flow', () => {
+    const marks = flowFileMarks(fileReport(), 'force-app/main/default/flows/Lead_Flow.flow-meta.xml', 'dev');
+    expect(marks?.title).toBe('Flow coverage: no test runs Lead_Flow in dev');
+    expect(marks?.tooltip).not.toContain('⚠');
+    expect(marks?.uncovered).toEqual([{ line: 8, hover: '❌ Assignment Assign: run by no test in dev' }]);
+    const one = fileReport({
+      files: [
+        {
+          flowName: 'Lead_Flow',
+          path: 'flows/Lead_Flow.flow-meta.xml',
+          lines: [{ line: 9, covered: true, element: 'Assign', type: 'assignment' }],
+        },
+      ],
+    });
+    expect(flowFileMarks(one, 'flows/Lead_Flow.flow-meta.xml', 'dev')?.title).toBe(
+      'Flow coverage: tests run 1 of 1 element in dev',
+    );
+  });
+
+  it('explains files with nothing to mark, and ignores other files', () => {
+    const skipped = flowFileMarks(fileReport(), 'flows/Case_Flow.flow-meta.xml', 'dev');
+    expect(skipped).toMatchObject({ flowName: 'Case_Flow', covered: [], uncovered: [], counted: false });
+    expect(skipped?.title).toBe('Flow coverage: none to show');
+    expect(skipped?.tooltip).toBe(
+      'dev has no element coverage to show for this file: The org did not report which elements tests ran.',
+    );
+    expect(flowFileMarks(fileReport(), 'flows/Intake_Screen.flow-meta.xml', 'dev')?.tooltip).toContain(
+      'dev has no active version of Intake_Screen that counts toward Flow coverage.',
+    );
+    expect(flowFileMarks(fileReport(), 'classes/A.cls', 'dev')).toBeUndefined();
   });
 });
