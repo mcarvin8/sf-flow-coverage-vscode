@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/mcarvin8/sf-flow-coverage-vscode/compare/v0.1.0...v0.2.0) (2026-12-13)
+
+
+### Features
+
+* show drift from source and take ledger snapshots from the sidebar ([#7](https://github.com/mcarvin8/sf-flow-coverage-vscode/issues/7)) ([14c5b74](https://github.com/mcarvin8/sf-flow-coverage-vscode/commit/14c5b74a0f2b29dab1339dbc24ae4ebee9691114))
+
 ## [0.1.0](https://github.com/mcarvin8/sf-flow-coverage-vscode/compare/v0.0.1...v0.1.0) (2026-12-13)
 
 
