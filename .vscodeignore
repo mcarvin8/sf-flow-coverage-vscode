@@ -1,7 +1,7 @@
 **
-!out/**
+!dist/extension.js
+!dist/sf-flow-coverage/package.json
 !media/**
-!node_modules/**
 !LICENSE.md
 !images/icon.png
 !images/activitybar.svg

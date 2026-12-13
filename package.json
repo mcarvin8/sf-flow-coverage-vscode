@@ -35,7 +35,7 @@
   "engines": {
     "vscode": "^1.150.0"
   },
-  "main": "./out/extension.js",
+  "main": "./dist/extension.js",
   "activationEvents": [
     "workspaceContains:sfdx-project.json"
   ],
@@ -101,8 +101,8 @@
     }
   },
   "scripts": {
-    "build": "tsc -p . && node -e \"require('node:fs').cpSync('node_modules/mermaid/dist/mermaid.min.js', 'media/mermaid.min.js')\"",
-    "watch": "tsc -p . --watch",
+    "build": "tsc -p . --noEmit && node esbuild.mjs",
+    "watch": "tsc -p . --noEmit --watch",
     "lint": "biome check .",
     "format": "biome format --write src test",
     "test": "vitest run --coverage",
@@ -122,6 +122,7 @@
     "@types/vscode": "1.150.0",
     "@vitest/coverage-v8": "5.1.2",
     "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2",
     "husky": "9.1.7",
     "lint-staged": "17.7.0",
     "mermaid": "12.4.1",
