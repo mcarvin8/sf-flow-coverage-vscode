@@ -27,6 +27,11 @@
     "Testing",
     "Visualization"
   ],
+  "icon": "images/icon.png",
+  "galleryBanner": {
+    "color": "#1E3A5F",
+    "theme": "dark"
+  },
   "engines": {
     "vscode": "^1.150.0"
   },
