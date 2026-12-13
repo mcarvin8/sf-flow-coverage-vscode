@@ -34,6 +34,18 @@ Search for **SF Flow Coverage** in the Extensions view, or install the `.vsix` f
 
 ## Usage
 
+### Sidebar
+
+Click **Flow Coverage** in the activity bar. The sidebar shows:
+
+- **Readiness**: the org's Flow coverage as Salesforce calculates it for deploying Flows as active, against the threshold, and how many more Flows need a test. It's the same number as `sf flowcov readiness`.
+- **Open test**: when an Apex test class is open in the editor, each of its test methods with the Flows it runs and how many of their elements. Click a Flow to open its diagram as that test sees it.
+- **The org's Flows**, grouped as no test, partly covered, fully covered, and screen Flows, which no Apex test can run. Click a Flow to open its diagram with every test's coverage and the tests that run it.
+
+**Check readiness**, or the refresh button in the sidebar's title bar, reads the coverage again.
+
+### Above each test
+
 Open an Apex test class. Above the class, a label names the org and how many of its test methods run Flows. Above each test method, a label names each Flow it runs and how many of its elements, for example `Account_Flow: 4 of 9 elements`, or says it runs none.
 
 Click a Flow's label to open its diagram beside the test:
@@ -44,7 +56,7 @@ Click a Flow's label to open its diagram beside the test:
 | 🔷 | Only other tests run it. |
 | ❌ | No test runs it. |
 
-The labels show the coverage the org recorded at the last test run with code coverage. After running tests again, click the label above the class, or run **SF Flow Coverage: Refresh**.
+The labels and the sidebar show the coverage the org recorded at the last test run with code coverage. After running tests again, click the label above the class, or run **SF Flow Coverage: Refresh**.
 
 Each method's Flows are each Flow's active version, or its latest version when none is active.
 

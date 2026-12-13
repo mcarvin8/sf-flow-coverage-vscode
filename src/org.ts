@@ -1,5 +1,5 @@
 import { ConfigAggregator, Org } from '@salesforce/core';
-import type { CoverageApi, DrawDiagram } from './core/coverage.js';
+import type { CoverageApi, Flowcov } from './core/coverage.js';
 
 /** The org to read from: the setting, else the project's target-org (sf config). */
 export async function targetOrg(projectPath: string, setting: string | undefined): Promise<string | undefined> {
@@ -16,6 +16,7 @@ export async function coverageApi(aliasOrUsername: string): Promise<CoverageApi>
   return new OrgCoverageSource(toolingQuery(org.getConnection()));
 }
 
-export async function drawDiagram(): Promise<DrawDiagram> {
-  return (await import('sf-flow-coverage')).testCoverageDiagram;
+/** sf-flow-coverage's reports and diagrams. It's ESM, so it's imported when first needed. */
+export async function flowcov(): Promise<Flowcov> {
+  return import('sf-flow-coverage');
 }
