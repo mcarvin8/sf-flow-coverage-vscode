@@ -1,0 +1,202 @@
+import type { ReadinessResult, TestMethodCoverage } from 'sf-flow-coverage' with { 'resolution-mode': 'import' };
+import { escapeHtml, webviewPage } from './diagramHtml.js';
+
+/** The test class open in the editor, with each test method's coverage (undefined: it ran no Flow). */
+export type OpenTestClass = { name: string; methods: Array<{ name: string; coverage?: TestMethodCoverage }> };
+
+export type SidebarState =
+  | { kind: 'loading'; org?: string }
+  | { kind: 'error'; message: string }
+  | { kind: 'ready'; org: string; report: ReadinessResult; testClass?: OpenTestClass };
+
+/** What the sidebar asks the extension to do. */
+export type SidebarMessage =
+  | { type: 'refresh' }
+  | { type: 'openFlow'; flowName: string; counted: boolean }
+  | { type: 'openTestFlow'; className: string; methodName: string; flowName: string };
+
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+
+function data(message: SidebarMessage): string {
+  return escapeHtml(JSON.stringify(message));
+}
+
+function bar(percent: number, marker?: number): string {
+  const tick = marker === undefined ? '' : `<span class="marker" style="left:${marker}%"></span>`;
+  return `<div class="bar" role="presentation"><span class="fill" style="width:${Math.min(100, Math.max(0, percent))}%"></span>${tick}</div>`;
+}
+
+function readinessCard(org: string, report: ReadinessResult): string {
+  const percent = report.salesforceCoveragePercent;
+  const status = report.ready
+    ? '<span class="good">✓ Ready to deploy as active</span>'
+    : `<span class="bad">✗ ${plural(report.flowsNeeded, 'more Flow')} need${report.flowsNeeded === 1 ? 's' : ''} a test</span>`;
+  const inactive =
+    report.coveredInactiveVersions > 0
+      ? `, plus ${plural(report.coveredInactiveVersions, 'inactive version')} with coverage`
+      : '';
+  const warnings = report.warnings.map((w) => `<p class="warning">⚠ ${escapeHtml(w)}</p>`).join('');
+  return `<section class="card" aria-label="Flow coverage of ${escapeHtml(org)}">
+  <div class="muted">${escapeHtml(org)}</div>
+  <div class="headline"><span class="percent">${percent}%</span>${status}</div>
+  ${bar(percent, report.threshold)}
+  <div class="muted">${report.coveredFlows} of ${report.totalFlows} active counted Flows have a test${inactive} · threshold ${report.threshold}%${report.thresholdAssumed ? ' (assumed)' : ''}</div>
+  ${warnings}
+</section>`;
+}
+
+function testClassSection(testClass: OpenTestClass): string {
+  const methods = testClass.methods
+    .map(({ name, coverage }) => {
+      const flows = coverage?.flows.length
+        ? coverage.flows
+            .map((flow) => {
+              const percent = flow.elementsTotal ? Math.round((flow.elementsCovered / flow.elementsTotal) * 100) : 0;
+              const message = data({
+                type: 'openTestFlow',
+                className: testClass.name,
+                methodName: coverage.methodName,
+                flowName: flow.flowName,
+              });
+              return `<button class="row flow" data-message="${message}" title="Open ${escapeHtml(flow.flowName)} as this test sees it">
+        <span class="name">${escapeHtml(flow.flowName)}</span><span class="count">${flow.elementsCovered} / ${flow.elementsTotal}</span>
+        ${bar(percent)}
+      </button>`;
+            })
+            .join('')
+        : '<div class="row muted">Runs no Flows</div>';
+      return `<div class="method"><div class="method-name">${escapeHtml(name)}</div>${flows}</div>`;
+    })
+    .join('');
+  return `<details open class="group test-class">
+  <summary><span>Open test · <span class="class-name">${escapeHtml(testClass.name)}</span></span><span class="count">${plural(testClass.methods.length, 'method')}</span></summary>
+  ${methods}
+</details>`;
+}
+
+type Row = { flowName: string; detail: string; counted: boolean; tone: string };
+
+function group(title: string, rows: Row[], open: boolean, empty: string): string {
+  const items = rows.length
+    ? rows
+        .map(
+          (
+            row,
+          ) => `<button class="row" data-message="${data({ type: 'openFlow', flowName: row.flowName, counted: row.counted })}">
+      <span class="dot ${row.tone}" aria-hidden="true"></span><span class="name">${escapeHtml(row.flowName)}</span><span class="count">${escapeHtml(row.detail)}</span>
+    </button>`,
+        )
+        .join('')
+    : `<div class="row muted">${empty}</div>`;
+  return `<details${open ? ' open' : ''} class="group">
+  <summary><span>${title}</span><span class="count">${rows.length}</span></summary>
+  ${items}
+</details>`;
+}
+
+const version = (n?: number) => (n === undefined ? '' : `v${n}`);
+
+/** The Flow groups under the readiness card: no test, partly covered, fully covered, screen Flows. */
+function flowGroups(report: ReadinessResult): string {
+  const noTest = report.flows.filter((f) => !f.covered);
+  const partly = report.flows.filter((f) => f.covered && f.elementCoveragePercent < 100);
+  const fully = report.flows.filter((f) => f.covered && f.elementCoveragePercent >= 100);
+  return [
+    group(
+      'No test',
+      noTest.map((f) => ({ flowName: f.flowName, detail: version(f.versionNumber), counted: true, tone: 'none' })),
+      true,
+      'Every counted Flow has a test.',
+    ),
+    group(
+      'Partly covered',
+      partly.map((f) => ({
+        flowName: f.flowName,
+        detail: `${f.elementCoveragePercent}% of elements`,
+        counted: true,
+        tone: 'partly',
+      })),
+      true,
+      'No Flow is partly covered.',
+    ),
+    group(
+      'Fully covered',
+      fully.map((f) => ({ flowName: f.flowName, detail: version(f.versionNumber), counted: true, tone: 'fully' })),
+      false,
+      'No Flow is fully covered yet.',
+    ),
+    group(
+      'Screen Flows · test by hand',
+      report.screenFlows.map((f) => ({
+        flowName: f.flowName,
+        detail: version(f.versionNumber),
+        counted: false,
+        tone: 'screen',
+      })),
+      false,
+      'No active screen Flows.',
+    ),
+  ].join('\n');
+}
+
+const CSS = `
+    body { padding: 8px 12px; }
+    button { font: inherit; color: inherit; }
+    .card { border: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent)); border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; background: var(--vscode-sideBarSectionHeader-background, transparent); }
+    .headline { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 4px 0 8px; }
+    .percent { font-size: 2em; font-weight: 600; }
+    .good { color: var(--vscode-testing-iconPassed, var(--vscode-charts-green)); }
+    .bad { color: var(--vscode-testing-iconFailed, var(--vscode-charts-red)); }
+    .warning { color: var(--vscode-editorWarning-foreground); margin: 6px 0 0; }
+    .bar { position: relative; height: 6px; border-radius: 3px; background: var(--vscode-progressBar-background, #888); background: color-mix(in srgb, var(--vscode-foreground) 15%, transparent); margin: 4px 0 6px; }
+    .bar .fill { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--vscode-charts-green); }
+    .bar .marker { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--vscode-foreground); }
+    .group { margin: 4px 0; }
+    .group summary { display: flex; justify-content: space-between; cursor: pointer; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding: 4px 0; list-style: none; }
+    .group summary::before { content: '›'; display: inline-block; width: 12px; transition: transform .1s; }
+    .group[open] summary::before { transform: rotate(90deg); }
+    .group summary > span:first-child { flex: 1; }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; width: 100%; text-align: left; background: none; border: 0; border-radius: 3px; padding: 3px 6px 3px 12px; cursor: pointer; }
+    div.row { cursor: default; }
+    button.row:hover { background: var(--vscode-list-hoverBackground); }
+    button.row:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+    .row .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .count { color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; }
+    .row.flow .bar { flex-basis: 100%; height: 4px; margin: 2px 0 0; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+    .dot.none { background: var(--vscode-charts-orange); }
+    .dot.partly { background: var(--vscode-charts-yellow); }
+    .dot.fully { background: var(--vscode-charts-green); }
+    .dot.screen { background: transparent; border: 1px solid var(--vscode-descriptionForeground); }
+    .test-class { border-left: 2px solid var(--vscode-charts-blue); padding-left: 8px; margin-bottom: 10px; }
+    .class-name { text-transform: none; letter-spacing: 0; }
+    .method { margin: 4px 0 6px; }
+    .method-name { font-family: var(--vscode-editor-font-family); font-size: 12px; padding-left: 12px; }
+    .actions { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
+    .actions button { padding: 6px; border-radius: 3px; border: 0; cursor: pointer; background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+    .actions button:hover { background: var(--vscode-button-hoverBackground); }`;
+
+/** The sidebar: readiness card, the open test class, then the org's Flows grouped by coverage. */
+export function sidebarHtml(state: SidebarState, assets: { cspSource: string; nonce: string }): string {
+  let body: string;
+  if (state.kind === 'loading') {
+    body = `<p class="muted">Reading Flow coverage${state.org ? ` from ${escapeHtml(state.org)}` : ''}…</p>`;
+  } else if (state.kind === 'error') {
+    body = `<p class="bad">Flow coverage couldn't be read.</p><p class="muted">${escapeHtml(state.message)}</p>`;
+  } else {
+    body = [
+      readinessCard(state.org, state.report),
+      state.testClass ? testClassSection(state.testClass) : '',
+      flowGroups(state.report),
+    ].join('\n');
+  }
+  const script = `<script nonce="${assets.nonce}">
+  const vscode = acquireVsCodeApi();
+  document.addEventListener('click', (event) => {
+    const target = event.target.closest('[data-message]');
+    if (target) vscode.postMessage(JSON.parse(target.dataset.message));
+  });
+</script>`;
+  const actions = `<div class="actions"><button data-message="${data({ type: 'refresh' })}">Check readiness</button></div>`;
+  return webviewPage('Flow Coverage', `${body}\n${actions}\n${script}`, assets, CSS);
+}

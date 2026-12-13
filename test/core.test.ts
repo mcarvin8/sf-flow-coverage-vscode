@@ -1,9 +1,16 @@
-import type { FlowCoverage, FlowDiagramGraph, TestMethodCoverage, TestMethodFlow } from 'sf-flow-coverage';
+import type {
+  FlowCoverage,
+  FlowDiagramGraph,
+  ReadinessResult,
+  TestMethodCoverage,
+  TestMethodFlow,
+} from 'sf-flow-coverage';
 import { describe, expect, it, vi } from 'vitest';
 import { blankCommentsAndStrings, findTestClass } from '../src/core/apexTests.js';
-import { type CoverageApi, TestCoverageCache, type TestFlowView } from '../src/core/coverage.js';
-import { diagramHtml, escapeHtml } from '../src/core/diagramHtml.js';
+import { type CoverageApi, type Flowcov, TestCoverageCache, type TestFlowView } from '../src/core/coverage.js';
+import { diagramHtml, escapeHtml, flowHtml } from '../src/core/diagramHtml.js';
 import { classLens, methodLenses } from '../src/core/lenses.js';
+import { sidebarHtml } from '../src/core/sidebar.js';
 
 describe('findTestClass', () => {
   it('finds the test class and its @IsTest and testMethod methods, with their lines', () => {
@@ -122,31 +129,82 @@ describe('classLens', () => {
   });
 });
 
-const graph: FlowDiagramGraph = { nodes: [{ name: 'a', label: 'A', type: 'Assignment' }], edges: [] };
+const readinessFlow = (flowName: string, covered: boolean, elementCoveragePercent: number) => ({
+  flowName,
+  processType: 'AutoLaunchedFlow',
+  versionNumber: 2,
+  covered,
+  elementCoveragePercent,
+  tests: [],
+});
 
-function fakeApi(overrides: Partial<CoverageApi> = {}): CoverageApi {
+function report(overrides: Partial<ReadinessResult> = {}): ReadinessResult {
   return {
-    getTestMethodCoverage: vi.fn(async () => [method('createsTask', [flow()])]),
-    getFlowCoverage: vi.fn(
-      async () =>
-        [
-          {
-            flowName: 'Account_Flow',
-            flowVersionId: '301000000000001',
-            elementsCovered: 4,
-            coveredElementNames: ['a', 'b', 'c', 'd'],
-          },
-        ] as FlowCoverage[],
-    ),
-    getFlowDiagramGraph: vi.fn(async () => graph),
+    threshold: 75,
+    thresholdAssumed: true,
+    totalFlows: 4,
+    coveredFlows: 3,
+    uncoveredFlows: 1,
+    coveragePercent: 75,
+    salesforceCoveragePercent: 82.4,
+    coveredInactiveVersions: 1,
+    ready: true,
+    flowsNeeded: 0,
+    processBuilderProcesses: 0,
+    warnings: [],
+    flows: [
+      readinessFlow('Case_Escalation', false, 0),
+      readinessFlow('Account_<Discount>', true, 78),
+      readinessFlow('Lead_Router', true, 100),
+    ],
+    screenFlows: [{ flowName: 'Intake_Screen', processType: 'Flow' } as ReadinessResult['screenFlows'][number]],
     ...overrides,
   };
 }
 
+const graph: FlowDiagramGraph = { nodes: [{ name: 'a', label: 'A', type: 'Assignment' }], edges: [] };
+
+const allTests = {
+  flowName: 'Account_Flow',
+  flowVersionId: '301000000000001',
+  covered: true,
+  elementsCovered: 4,
+  elementsTotal: 5,
+  tests: [{ className: 'AccountFlowTest', methodName: 'createsTask' }],
+  coveredElementNames: ['a', 'b', 'c', 'd'],
+} as FlowCoverage;
+
+function fakeApi(overrides: Partial<CoverageApi> = {}): CoverageApi {
+  return {
+    getTestMethodCoverage: vi.fn(async () => [method('createsTask', [flow()])]),
+    getFlowCoverage: vi.fn(async () => [allTests]),
+    getFlowDiagramGraph: vi.fn(async () => graph),
+    ...overrides,
+  } as CoverageApi;
+}
+
+function fakeFlowcov(overrides: Partial<Flowcov> = {}): Flowcov {
+  return {
+    buildReadinessReport: vi.fn(async () => report()),
+    coverageDiagram: vi.fn(() => 'flowchart all'),
+    testCoverageDiagram: vi.fn(() => 'flowchart one'),
+    ...overrides,
+  };
+}
+
+const cacheWith = (api: Partial<CoverageApi> = {}, flowcov: Partial<Flowcov> = {}) =>
+  new TestCoverageCache(
+    async () => fakeApi(api),
+    async () => fakeFlowcov(flowcov),
+  );
+
 describe('TestCoverageCache', () => {
   it('reads each class once, finds methods without case, and reads again after clear', async () => {
     const api = fakeApi();
-    const cache = new TestCoverageCache(async () => api, vi.fn());
+    const cache = new TestCoverageCache(
+      async () => api,
+      async () => fakeFlowcov(),
+    );
     expect((await cache.method('accountflowtest', 'CREATESTASK'))?.methodName).toBe('createsTask');
     expect(await cache.method('AccountFlowTest', 'other')).toBeUndefined();
     expect(api.getTestMethodCoverage).toHaveBeenCalledTimes(1);
@@ -157,55 +215,72 @@ describe('TestCoverageCache', () => {
 
   it("doesn't keep a failed read", async () => {
     const getTestMethodCoverage = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([]);
-    const cache = new TestCoverageCache(async () => fakeApi({ getTestMethodCoverage }), vi.fn());
+    const cache = cacheWith({ getTestMethodCoverage });
     await expect(cache.methods('AccountFlowTest')).rejects.toThrow('offline');
     await expect(cache.methods('AccountFlowTest')).resolves.toEqual([]);
   });
 
-  it("draws the Flow with this test's elements and all tests' elements, from the same version", async () => {
-    const draw = vi.fn(() => 'flowchart TD');
+  it('builds the readiness report with sf-flow-coverage, once until cleared', async () => {
+    const flowcov = fakeFlowcov();
+    const api = fakeApi();
     const cache = new TestCoverageCache(
-      async () => fakeApi(),
-      async () => draw,
+      async () => api,
+      async () => flowcov,
     );
-    const view = await cache.flowView('AccountFlowTest', 'createsTask', 'account_flow');
-    expect(draw).toHaveBeenCalledWith(graph, ['a', 'b'], ['a', 'b', 'c', 'd']);
-    expect(view).toMatchObject({ mermaid: 'flowchart TD', elementsCoveredByAnyTest: 4, methodName: 'createsTask' });
+    expect((await cache.readiness()).salesforceCoveragePercent).toBe(82.4);
+    await cache.readiness();
+    expect(flowcov.buildReadinessReport).toHaveBeenCalledTimes(1);
+    expect(flowcov.buildReadinessReport).toHaveBeenCalledWith({ source: api });
+    cache.clear();
+    await cache.readiness();
+    expect(flowcov.buildReadinessReport).toHaveBeenCalledTimes(2);
+  });
+
+  it("draws the Flow with this test's elements and all tests' elements, from the same version", async () => {
+    const testCoverageDiagram = vi.fn(() => 'flowchart one');
+    const view = await cacheWith({}, { testCoverageDiagram }).testFlowView(
+      'AccountFlowTest',
+      'createsTask',
+      'account_flow',
+    );
+    expect(testCoverageDiagram).toHaveBeenCalledWith(graph, ['a', 'b'], ['a', 'b', 'c', 'd']);
+    expect(view).toMatchObject({ mermaid: 'flowchart one', elementsCoveredByAnyTest: 4, methodName: 'createsTask' });
+    expect(await cacheWith().testFlowView('AccountFlowTest', 'createsTask', 'Missing')).toBeUndefined();
+  });
+
+  it('draws the Flow as all tests see it', async () => {
+    const coverageDiagram = vi.fn(() => 'flowchart all');
+    const view = await cacheWith({}, { coverageDiagram }).flowView('Account_Flow');
+    expect(coverageDiagram).toHaveBeenCalledWith(graph, ['a', 'b', 'c', 'd']);
+    expect(view).toEqual({ flow: allTests, mermaid: 'flowchart all' });
+    expect(await cacheWith({ getFlowCoverage: async () => [] }).flowView('Gone')).toBeUndefined();
   });
 
   it('says why a Flow is not drawn, and draws without the all-tests list when the org lacks it', async () => {
-    const draw = vi.fn(() => 'flowchart TD');
-    const noGraph = new TestCoverageCache(
-      async () => fakeApi({ getFlowDiagramGraph: async () => undefined, getFlowCoverage: async () => [] }),
-      vi.fn(),
-    );
-    const view = await noGraph.flowView('AccountFlowTest', 'createsTask', 'Account_Flow');
+    const view = await cacheWith({
+      getFlowDiagramGraph: async () => undefined,
+      getFlowCoverage: async () => [],
+    }).testFlowView('AccountFlowTest', 'createsTask', 'Account_Flow');
     expect(view?.note).toContain("couldn't be read");
     expect(view?.elementsCoveredByAnyTest).toBeUndefined();
 
-    const noNames = new TestCoverageCache(
-      async () =>
-        fakeApi({
-          getTestMethodCoverage: async () => [method('createsTask', [flow({ coveredElementNames: undefined })])],
-        }),
-      vi.fn(),
+    const testCoverageDiagram = vi.fn(() => 'flowchart one');
+    await cacheWith({ getFlowCoverage: async () => [] }, { testCoverageDiagram }).testFlowView(
+      'AccountFlowTest',
+      'createsTask',
+      'Account_Flow',
     );
-    const noAllTests = new TestCoverageCache(
-      async () => fakeApi({ getFlowCoverage: async () => [] }),
-      async () => draw,
+    expect(testCoverageDiagram).toHaveBeenCalledWith(graph, ['a', 'b'], []);
+
+    const noNames = cacheWith({
+      getTestMethodCoverage: async () => [method('createsTask', [flow({ coveredElementNames: undefined })])],
+    });
+    expect((await noNames.testFlowView('AccountFlowTest', 'createsTask', 'Account_Flow'))?.note).toContain(
+      "didn't report",
     );
-    await noAllTests.flowView('AccountFlowTest', 'createsTask', 'Account_Flow');
-    expect(draw).toHaveBeenCalledWith(graph, ['a', 'b'], []);
 
-    expect((await noNames.flowView('AccountFlowTest', 'createsTask', 'Account_Flow'))?.note).toContain("didn't report");
-
-    const tooBig = new TestCoverageCache(
-      async () => fakeApi(),
-      async () => () => undefined,
-    );
-    expect((await tooBig.flowView('AccountFlowTest', 'createsTask', 'Account_Flow'))?.note).toContain('too many');
-
-    expect(await tooBig.flowView('AccountFlowTest', 'createsTask', 'Missing')).toBeUndefined();
+    const tooBig = cacheWith({}, { coverageDiagram: () => undefined });
+    expect((await tooBig.flowView('Account_Flow'))?.note).toContain('too many');
   });
 });
 
@@ -245,5 +320,147 @@ describe('diagramHtml', () => {
 
   it('escapes HTML', () => {
     expect(escapeHtml(`<a href="x">&</a>`)).toBe('&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;');
+  });
+});
+
+describe('flowHtml', () => {
+  const assets = { mermaidUri: 'vscode-resource:/mermaid.min.js', cspSource: 'vscode-resource:', nonce: 'n0nce' };
+
+  it('shows the tests that run the Flow, and its diagram', () => {
+    const html = flowHtml({ flow: allTests, mermaid: 'flowchart all' }, true, assets);
+    expect(html).toContain('1 test method together ran 4 of 5 elements.');
+    expect(html).toContain('<li><code>AccountFlowTest.createsTask</code></li>');
+    expect(html).toContain('✅ Run by a test');
+    expect(html).not.toContain("doesn't count");
+    const two = { ...allTests, tests: [...allTests.tests, { className: 'Other', methodName: 'run' }] };
+    expect(flowHtml({ flow: two }, true, assets)).toContain('2 test methods together ran');
+  });
+
+  it('says when no test runs the Flow, without a diagram', () => {
+    const html = flowHtml(
+      { flow: { ...allTests, covered: false, tests: [], versionNumber: 4 } as FlowCoverage },
+      false,
+      assets,
+    );
+    expect(html).toContain('<h2>Account_Flow version 4</h2>');
+    expect(html).toContain('No Apex test runs this Flow.');
+    expect(html).toContain("doesn't count toward");
+    expect(html).not.toContain('Tests that run it');
+    expect(html).not.toContain('<script');
+  });
+});
+
+describe('sidebarHtml', () => {
+  const assets = { cspSource: 'vscode-resource:', nonce: 'n0nce' };
+  const messageOf = (html: string, text: string) => {
+    // The nearest data-message before the text: the button the text is in.
+    const before = html.slice(0, html.indexOf(text));
+    const attribute = [...before.matchAll(/data-message="([^"]*)"/g)].at(-1)?.[1] ?? '';
+    return JSON.parse(
+      attribute
+        .replace(/&quot;/g, '"')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>'),
+    );
+  };
+
+  it("shows Salesforce's coverage against the threshold, and the Flows grouped by coverage", () => {
+    const html = sidebarHtml({ kind: 'ready', org: 'dev', report: report() }, assets);
+    expect(html).toContain('<span class="percent">82.4%</span>');
+    expect(html).toContain('✓ Ready to deploy as active');
+    expect(html).toContain('style="width:82.4%"');
+    expect(html).toContain('style="left:75%"');
+    expect(html).toContain(
+      '3 of 4 active counted Flows have a test, plus 1 inactive version with coverage · threshold 75% (assumed)',
+    );
+    expect(html).toMatch(/<details open class="group">\s*<summary><span>No test<\/span><span class="count">1<\/span>/);
+    expect(html).toContain('Account_&lt;Discount&gt;</span><span class="count">78% of elements</span>');
+    expect(html).toMatch(/<details class="group">\s*<summary><span>Fully covered<\/span><span class="count">1<\/span>/);
+    expect(html).toContain('<span>Screen Flows · test by hand</span><span class="count">1</span>');
+    expect(messageOf(html, 'Account_&lt;Discount&gt;</span>')).toEqual({
+      type: 'openFlow',
+      flowName: 'Account_<Discount>',
+      counted: true,
+    });
+    expect(messageOf(html, 'Intake_Screen</span>')).toEqual({
+      type: 'openFlow',
+      flowName: 'Intake_Screen',
+      counted: false,
+    });
+    expect(messageOf(html, '>Check readiness')).toEqual({ type: 'refresh' });
+    expect(html).toContain(`<script nonce="n0nce">`);
+    expect(html).not.toContain('Open test');
+  });
+
+  it('says how many Flows still need a test, with warnings and empty groups', () => {
+    const html = sidebarHtml(
+      {
+        kind: 'ready',
+        org: 'dev',
+        report: report({
+          ready: false,
+          flowsNeeded: 2,
+          thresholdAssumed: false,
+          coveredInactiveVersions: 0,
+          warnings: ['No Flow coverage <recorded>.'],
+          flows: [],
+          screenFlows: [],
+        }),
+      },
+      assets,
+    );
+    expect(html).toContain('✗ 2 more Flows need a test');
+    expect(html).toContain('have a test · threshold 75%</div>');
+    expect(html).toContain('⚠ No Flow coverage &lt;recorded&gt;.');
+    expect(html).toContain('Every counted Flow has a test.');
+    expect(html).toContain('No active screen Flows.');
+    expect(
+      sidebarHtml({ kind: 'ready', org: 'dev', report: report({ ready: false, flowsNeeded: 1 }) }, assets),
+    ).toContain('✗ 1 more Flow needs a test');
+  });
+
+  it('shows the open test class, each method with the Flows it runs', () => {
+    const html = sidebarHtml(
+      {
+        kind: 'ready',
+        org: 'dev',
+        report: report(),
+        testClass: {
+          name: 'AccountFlowTest',
+          methods: [
+            {
+              name: 'createsTask',
+              coverage: method('createsTask', [
+                flow(),
+                flow({ flowName: 'Empty', elementsTotal: 0, elementsCovered: 0 }),
+              ]),
+            },
+            { name: 'noFlows' },
+          ],
+        },
+      },
+      assets,
+    );
+    expect(html).toContain(
+      '<span>Open test · <span class="class-name">AccountFlowTest</span></span><span class="count">2 methods</span>',
+    );
+    expect(html).toContain('<span class="count">2 / 5</span>');
+    expect(html).toContain('style="width:40%"');
+    expect(html).toContain('style="width:0%"');
+    expect(html).toContain('<div class="row muted">Runs no Flows</div>');
+    expect(messageOf(html, 'Account_Flow</span>')).toEqual({
+      type: 'openTestFlow',
+      className: 'AccountFlowTest',
+      methodName: 'createsTask',
+      flowName: 'Account_Flow',
+    });
+  });
+
+  it('shows loading and errors', () => {
+    expect(sidebarHtml({ kind: 'loading', org: 'dev' }, assets)).toContain('Reading Flow coverage from dev…');
+    expect(sidebarHtml({ kind: 'loading' }, assets)).toContain('Reading Flow coverage…');
+    const error = sidebarHtml({ kind: 'error', message: 'No <org>.' }, assets);
+    expect(error).toContain("Flow coverage couldn't be read.");
+    expect(error).toContain('No &lt;org&gt;.');
   });
 });

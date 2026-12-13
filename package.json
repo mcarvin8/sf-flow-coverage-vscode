@@ -40,10 +40,29 @@
     "workspaceContains:sfdx-project.json"
   ],
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "sfFlowCoverage",
+          "title": "Flow Coverage",
+          "icon": "images/activitybar.svg"
+        }
+      ]
+    },
+    "views": {
+      "sfFlowCoverage": [
+        {
+          "type": "webview",
+          "id": "sfFlowCoverage.sidebar",
+          "name": "Flow Coverage"
+        }
+      ]
+    },
     "commands": [
       {
         "command": "sfFlowCoverage.refresh",
-        "title": "SF Flow Coverage: Refresh"
+        "title": "SF Flow Coverage: Refresh",
+        "icon": "$(refresh)"
       },
       {
         "command": "sfFlowCoverage.showDiagram",
@@ -55,6 +74,13 @@
         {
           "command": "sfFlowCoverage.showDiagram",
           "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "sfFlowCoverage.refresh",
+          "when": "view == sfFlowCoverage.sidebar",
+          "group": "navigation"
         }
       ]
     },

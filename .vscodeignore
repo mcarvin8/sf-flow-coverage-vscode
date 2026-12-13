@@ -4,6 +4,7 @@
 !node_modules/**
 !LICENSE.md
 !images/icon.png
+!images/activitybar.svg
 !README.md
 !CHANGELOG.md
 !package.json
