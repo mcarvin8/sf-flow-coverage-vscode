@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/mcarvin8/sf-flow-coverage-vscode/compare/v0.2.0...v0.2.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **build:** bundle the extension with esbuild ([#9](https://github.com/mcarvin8/sf-flow-coverage-vscode/issues/9)) ([462fdd8](https://github.com/mcarvin8/sf-flow-coverage-vscode/commit/462fdd8ea4c730a11820bb098a0a616064799843))
+
 ## [0.2.0](https://github.com/mcarvin8/sf-flow-coverage-vscode/compare/v0.1.0...v0.2.0) (2026-12-13)
 
 
