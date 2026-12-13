@@ -73,6 +73,14 @@ For a Flow no test runs, click **+ Test** beside it in the sidebar, **Scaffold a
 
 Each writes an Apex test class to the project, as `sf flowcov scaffold --target-org` does: it reads the Flow's file, and reads the org's required fields, validation rules, lookup filters, email alert recipients, and the picklist values each record type allows, so the records the test inserts meet them where they can. A single new class opens in the editor. Fill in its TODOs, deploy it, and run it with code coverage to see its Flow coverage. A class that already exists isn't overwritten. Managed package Flows are left out, since the project has no file for them.
 
+### Flow files
+
+Open a Flow's `.flow-meta.xml` file to see the org's coverage of it, for example to review a Flow change or to read it beside an extension that draws Flow files. Each element's `<name>` line has a mark in the gutter: green when a test runs it, red when no test does. Hover a mark for the element and its coverage.
+
+Above the file, a summary says how many of the Flow's elements tests run, for example `Flow coverage: tests run 4 of 9 elements in dev`. Click it to open the Flow's diagram. It starts with ⚠ when the file and the org's active version don't have the same elements, since the marks may then be off. Retrieve or deploy the Flow so they match.
+
+The marks are the org's active version's coverage mapped onto the file, as `sf flowcov transform` maps it. Inactive Flows and screen Flows aren't marked. Saving the file reads them again. Turn them off with `sfFlowCoverage.flowFileMarks`.
+
 ### Status bar
 
 The status bar shows the org's Flow coverage as Salesforce calculates it for deploying Flows as active: `Flows 82%` when it meets the threshold, or `Flows 60% / 75%` with a warning color when it doesn't. Hover for how many more Flows need a test, and click to open the sidebar. Turn it off with `sfFlowCoverage.statusBar`.
@@ -82,6 +90,7 @@ The status bar shows the org's Flow coverage as Salesforce calculates it for dep
 | Setting | Default | Description |
 | --- | --- | --- |
 | `sfFlowCoverage.targetOrg` | (empty) | Org alias or username to read Flow test coverage from. Empty uses the project's default org. |
+| `sfFlowCoverage.flowFileMarks` | `true` | Mark each element of an open `.flow-meta.xml` file as run by a test or by none. |
 | `sfFlowCoverage.statusBar` | `true` | Show the org's Flow coverage in the status bar. |
 | `sfFlowCoverage.ledgerDir` | `flow-ledger` | Folder of the Flow ledger, relative to the project. Drift compares the org's latest snapshot there with source, and **Take snapshot** saves new ones there. |
 

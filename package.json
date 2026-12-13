@@ -71,12 +71,20 @@
       {
         "command": "sfFlowCoverage.scaffoldTests",
         "title": "SF Flow Coverage: Scaffold Tests for Flows with No Test"
+      },
+      {
+        "command": "sfFlowCoverage.showFlow",
+        "title": "SF Flow Coverage: Show Flow Coverage Diagram"
       }
     ],
     "menus": {
       "commandPalette": [
         {
           "command": "sfFlowCoverage.showDiagram",
+          "when": "false"
+        },
+        {
+          "command": "sfFlowCoverage.showFlow",
           "when": "false"
         }
       ],
@@ -105,6 +113,11 @@
           "type": "boolean",
           "default": true,
           "description": "Show the org's Flow coverage, as Salesforce calculates it for deploying Flows as active, in the status bar."
+        },
+        "sfFlowCoverage.flowFileMarks": {
+          "type": "boolean",
+          "default": true,
+          "description": "Mark each element of an open .flow-meta.xml file in the gutter as run by a test or by none, with a coverage summary above the file."
         }
       }
     }
