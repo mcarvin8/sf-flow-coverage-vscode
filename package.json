@@ -91,6 +91,11 @@
           "type": "string",
           "default": "",
           "description": "Org alias or username to read Flow test coverage from. Empty uses the project's default org (sf config target-org)."
+        },
+        "sfFlowCoverage.ledgerDir": {
+          "type": "string",
+          "default": "flow-ledger",
+          "description": "Folder of the Flow ledger (sf flowcov snapshot --ledger-dir), relative to the project. The sidebar compares the org's latest snapshot there with the project's Flow files, and Take snapshot saves new ones there."
         }
       }
     }
@@ -107,7 +112,7 @@
   },
   "dependencies": {
     "@salesforce/core": "9.6.0",
-    "sf-flow-coverage": "0.16.0"
+    "sf-flow-coverage": "0.17.0"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
