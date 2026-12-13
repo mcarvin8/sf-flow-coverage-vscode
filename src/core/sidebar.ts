@@ -3,6 +3,7 @@ import type { DriftFlow, ReadinessResult, TestMethodCoverage } from 'sf-flow-cov
 };
 import type { LedgerDrift } from './coverage.js';
 import { escapeHtml, webviewPage } from './diagramHtml.js';
+import { canScaffold, scaffoldableFlows } from './scaffold.js';
 
 /** The test class open in the editor, with each test method's coverage (undefined: it ran no Flow). */
 export type OpenTestClass = { name: string; methods: Array<{ name: string; coverage?: TestMethodCoverage }> };
@@ -26,6 +27,7 @@ export type SidebarState =
 export type SidebarMessage =
   | { type: 'refresh' }
   | { type: 'takeSnapshot' }
+  | { type: 'scaffold'; flowNames: string[] }
   | { type: 'openFile'; path: string }
   | { type: 'openFlow'; flowName: string; counted: boolean }
   | { type: 'openTestFlow'; className: string; methodName: string; flowName: string };
@@ -99,23 +101,26 @@ function testClassSection(testClass: OpenTestClass): string {
 </details>`;
 }
 
-type Row = { flowName: string; detail: string; counted: boolean; tone: string };
+type Row = { flowName: string; detail: string; counted: boolean; tone: string; scaffold?: boolean };
 
-function group(title: string, rows: Row[], open: boolean, empty: string): string {
+function scaffoldButton(flowName: string): string {
+  return `<button class="icon" data-message="${data({ type: 'scaffold', flowNames: [flowName] })}" title="Scaffold an Apex test for ${escapeHtml(flowName)}" aria-label="Scaffold an Apex test for ${escapeHtml(flowName)}">+ Test</button>`;
+}
+
+function group(title: string, rows: Row[], open: boolean, empty: string, footer = ''): string {
   const items = rows.length
     ? rows
-        .map(
-          (
-            row,
-          ) => `<button class="row" data-message="${data({ type: 'openFlow', flowName: row.flowName, counted: row.counted })}">
+        .map((row) => {
+          const button = `<button class="row" data-message="${data({ type: 'openFlow', flowName: row.flowName, counted: row.counted })}">
       <span class="dot ${row.tone}" aria-hidden="true"></span><span class="name">${escapeHtml(row.flowName)}</span><span class="count">${escapeHtml(row.detail)}</span>
-    </button>`,
-        )
+    </button>`;
+          return row.scaffold ? `<div class="row-line">${button}${scaffoldButton(row.flowName)}</div>` : button;
+        })
         .join('')
     : `<div class="row muted">${empty}</div>`;
   return `<details${open ? ' open' : ''} class="group">
   <summary><span>${title}</span><span class="count">${rows.length}</span></summary>
-  ${items}
+  ${items}${footer}
 </details>`;
 }
 
@@ -126,12 +131,24 @@ function flowGroups(report: ReadinessResult): string {
   const noTest = report.flows.filter((f) => !f.covered);
   const partly = report.flows.filter((f) => f.covered && f.elementCoveragePercent < 100);
   const fully = report.flows.filter((f) => f.covered && f.elementCoveragePercent >= 100);
+  const scaffoldable = scaffoldableFlows(report);
+  const scaffoldAll =
+    scaffoldable.length > 1
+      ? `<button class="link" data-message="${data({ type: 'scaffold', flowNames: scaffoldable })}" title="Write an Apex test class for each Flow with no test, as sf flowcov scaffold --uncovered does">Scaffold tests for all ${scaffoldable.length}</button>`
+      : '';
   return [
     group(
       'No test',
-      noTest.map((f) => ({ flowName: f.flowName, detail: version(f.versionNumber), counted: true, tone: 'none' })),
+      noTest.map((f) => ({
+        flowName: f.flowName,
+        detail: version(f.versionNumber),
+        counted: true,
+        tone: 'none',
+        scaffold: canScaffold(f.flowName),
+      })),
       true,
       'Every counted Flow has a test.',
+      scaffoldAll,
     ),
     group(
       'Partly covered',
@@ -223,6 +240,12 @@ const CSS = `
     div.row { cursor: default; }
     button.row:hover { background: var(--vscode-list-hoverBackground); }
     button.row:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+    .row-line { display: flex; align-items: center; gap: 4px; }
+    .row-line .row { flex: 1; min-width: 0; }
+    .icon, .link { flex: none; background: none; border: 0; border-radius: 3px; padding: 2px 6px; cursor: pointer; color: var(--vscode-textLink-foreground); }
+    .icon:hover, .link:hover { background: var(--vscode-list-hoverBackground); color: var(--vscode-textLink-activeForeground); }
+    .icon:focus-visible, .link:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+    .link { display: block; margin: 2px 0 0 12px; }
     .row .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .count { color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; }
     .row.flow .bar { flex-basis: 100%; height: 4px; margin: 2px 0 0; }

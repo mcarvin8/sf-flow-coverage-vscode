@@ -66,8 +66,29 @@ export function diagramHtml(view: TestFlowView, assets: WebviewAssets): string {
   );
 }
 
-/** The page that shows a Flow as all tests together see it, with the tests that run it. */
-export function flowHtml(view: FlowView, counted: boolean, assets: WebviewAssets): string {
+/** A button that asks the extension to scaffold a test, with the page script that sends it. */
+function scaffoldAction(flowName: string, nonce: string): string {
+  const message = escapeHtml(JSON.stringify({ type: 'scaffold', flowNames: [flowName] }));
+  return `<p><button class="action" data-message="${message}">Scaffold an Apex test</button>
+  <span class="muted">Writes a test class for this Flow to fill in, as <code>sf flowcov scaffold</code> does.</span></p>
+  <script nonce="${nonce}">
+    const vscode = acquireVsCodeApi();
+    document.addEventListener('click', (event) => {
+      const target = event.target.closest('[data-message]');
+      if (target) vscode.postMessage(JSON.parse(target.dataset.message));
+    });
+  </script>`;
+}
+
+const ACTION_CSS = `
+    .action { font: inherit; padding: 6px 12px; border-radius: 3px; border: 0; cursor: pointer; background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+    .action:hover { background: var(--vscode-button-hoverBackground); }`;
+
+/**
+ * The page that shows a Flow as all tests together see it, with the tests that run it. With
+ * `scaffoldable`, a Flow no test runs gets a button to scaffold one.
+ */
+export function flowHtml(view: FlowView, counted: boolean, assets: WebviewAssets, scaffoldable = false): string {
   const { flow } = view;
   const facts = [
     flow.covered
@@ -84,7 +105,8 @@ export function flowHtml(view: FlowView, counted: boolean, assets: WebviewAssets
     `  <h2>${escapeHtml(flow.flowName)}${versionText(flow.versionNumber)}</h2>
   <p>${facts.join(' ')}</p>
   ${flow.covered ? drawing(view, ['✅ Run by a test', '❌ Run by no test'], assets) : ''}
-  ${tests}`,
+  ${tests}${!flow.covered && scaffoldable ? scaffoldAction(flow.flowName, assets.nonce) : ''}`,
     assets,
+    ACTION_CSS,
   );
 }

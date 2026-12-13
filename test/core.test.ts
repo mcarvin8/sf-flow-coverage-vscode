@@ -5,6 +5,7 @@ import type {
   FlowDiagramGraph,
   LedgerSnapshot,
   ReadinessResult,
+  ScaffoldResult,
   TestMethodCoverage,
   TestMethodFlow,
 } from 'sf-flow-coverage';
@@ -19,7 +20,9 @@ import {
 } from '../src/core/coverage.js';
 import { diagramHtml, escapeHtml, flowHtml } from '../src/core/diagramHtml.js';
 import { classLens, methodLenses } from '../src/core/lenses.js';
+import { canScaffold, scaffoldableFlows, scaffoldSummary } from '../src/core/scaffold.js';
 import { ago, sidebarHtml } from '../src/core/sidebar.js';
+import { statusBarMessage, statusBarView } from '../src/core/statusBar.js';
 
 describe('findTestClass', () => {
   it('finds the test class and its @IsTest and testMethod methods, with their lines', () => {
@@ -204,6 +207,29 @@ const snapshotAt = (takenAt: string) => ({ takenAt, trigger: 'ci' }) as LedgerSn
 const driftResult = (flows: DriftFlow[]): DriftResult =>
   ({ flows, drifted: flows.some((f) => f.status !== 'matches'), warnings: [] }) as unknown as DriftResult;
 
+const readers = {
+  describe: vi.fn(),
+  validationRules: vi.fn(),
+  lookupFilters: vi.fn(),
+  emailAlerts: vi.fn(),
+  recordTypePicklists: vi.fn(),
+} as unknown as ReturnType<Flowcov['orgScaffoldReaders']>;
+
+const scaffoldResult = (overrides: Partial<ScaffoldResult> = {}): ScaffoldResult => ({
+  created: [],
+  skipped: [],
+  inaccessibleFields: [],
+  testPlans: [],
+  ...overrides,
+});
+
+const createdTest = (flowName: string, todos: number) => ({
+  flowName,
+  className: `${flowName}_FlowTest`,
+  path: `/p/classes/${flowName}_FlowTest.cls`,
+  todos: Array.from({ length: todos }, () => ({}) as ScaffoldResult['created'][number]['todos'][number]),
+});
+
 function fakeFlowcov(overrides: Partial<Flowcov> = {}): Flowcov {
   return {
     buildReadinessReport: vi.fn(async () => report()),
@@ -213,6 +239,8 @@ function fakeFlowcov(overrides: Partial<Flowcov> = {}): Flowcov {
     readSourceFlows: vi.fn(async () => ({ flows: new Map(), warnings: ['Skipped one'] })),
     driftFromSource: vi.fn(() => driftResult([{ flowName: 'A', status: 'differs' }])),
     takeSnapshot: vi.fn(async () => ({ snapshot: snapshotAt('2026-12-13T11:00:00Z'), file: 'ledger/x.json' })),
+    scaffoldTests: vi.fn(async () => scaffoldResult()),
+    orgScaffoldReaders: vi.fn(() => readers),
     ...overrides,
   };
 }
@@ -316,6 +344,22 @@ describe('TestCoverageCache', () => {
     });
     await cache.drift('l', 'p');
     expect(flowcov.readSnapshots).toHaveBeenCalledTimes(2);
+  });
+
+  it("scaffolds tests with the org's readers, as sf flowcov scaffold --target-org does", async () => {
+    const flowcov = fakeFlowcov();
+    const org = connected(fakeApi());
+    const cache = new TestCoverageCache(
+      async () => org,
+      async () => flowcov,
+    );
+    expect(await cache.scaffold(['Case_Escalation'], '/p')).toEqual(scaffoldResult());
+    expect(flowcov.orgScaffoldReaders).toHaveBeenCalledWith(org.connection);
+    expect(flowcov.scaffoldTests).toHaveBeenCalledWith({
+      flowNames: ['Case_Escalation'],
+      projectDir: '/p',
+      ...readers,
+    });
   });
 
   it("draws the Flow with this test's elements and all tests' elements, from the same version", async () => {
@@ -611,5 +655,137 @@ describe('sidebar drift', () => {
     expect(none).toContain('No snapshot of this org in the ledger yet.');
     expect(none).not.toContain('<span>snapshot');
     expect(ready({ driftError: 'bad <JSON>' })).toContain("The ledger couldn't be read: bad &lt;JSON&gt;");
+  });
+});
+
+describe('scaffold', () => {
+  it('offers the Flows with no test that the project can have, leaving out managed ones', () => {
+    const flows = report({
+      flows: [
+        readinessFlow('Case_Escalation', false, 0),
+        readinessFlow('ns__Managed', false, 0),
+        readinessFlow('Lead_Router', true, 100),
+      ],
+    });
+    expect(scaffoldableFlows(flows)).toEqual(['Case_Escalation']);
+    expect(canScaffold('Case_Escalation')).toBe(true);
+    expect(canScaffold('ns__Managed')).toBe(false);
+  });
+
+  it('sums up one class with its TODOs, and the class to open', () => {
+    expect(scaffoldSummary(scaffoldResult({ created: [createdTest('Case_Escalation', 3)] }))).toEqual({
+      message:
+        'Created Case_Escalation_FlowTest for Case_Escalation with 3 TODOs to fill in. Deploy it and run it with code coverage to see its Flow coverage.',
+      warnings: [],
+      files: ['/p/classes/Case_Escalation_FlowTest.cls'],
+    });
+    expect(scaffoldSummary(scaffoldResult({ created: [createdTest('A', 1)] })).message).toContain('with 1 TODO to');
+    expect(scaffoldSummary(scaffoldResult({ created: [createdTest('A', 0)] })).message).toBe(
+      'Created A_FlowTest for A. Deploy it and run it with code coverage to see its Flow coverage.',
+    );
+  });
+
+  it('sums up several classes, and warns about skipped Flows and fields the user cannot see', () => {
+    const summary = scaffoldSummary(
+      scaffoldResult({
+        created: [createdTest('A', 1), createdTest('B', 2)],
+        skipped: [{ flowName: 'C', reason: 'the test class already exists' }],
+        inaccessibleFields: [{ flowName: 'A', object: 'Account', fields: ['Secret__c', 'Hidden__c'] }],
+      }),
+    );
+    expect(summary.message).toBe(
+      'Created 2 test classes with 3 TODOs to fill in. Deploy them and run them with code coverage to see their Flow coverage.',
+    );
+    expect(summary.files).toHaveLength(2);
+    expect(summary.warnings).toEqual([
+      'Skipped C: the test class already exists',
+      expect.stringContaining("A uses Account fields you can't see: Secret__c, Hidden__c."),
+    ]);
+    expect(
+      scaffoldSummary(scaffoldResult({ skipped: [{ flowName: 'C', reason: 'no file' }] })).message,
+    ).toBeUndefined();
+  });
+});
+
+describe('statusBarView', () => {
+  it("shows Salesforce's coverage when the org is ready", () => {
+    expect(statusBarView('dev', report())).toEqual({
+      text: '$(pass) Flows 82.4%',
+      tooltip:
+        'Flow coverage of dev: 82.4%, as Salesforce calculates it for deploying Flows as active. That meets the 75% (assumed) threshold. Click to open the Flow Coverage sidebar.',
+      warning: false,
+    });
+  });
+
+  it('shows the threshold and how many Flows need a test when it is not', () => {
+    const view = statusBarView(
+      'dev',
+      report({ ready: false, flowsNeeded: 2, salesforceCoveragePercent: 60, thresholdAssumed: false }),
+    );
+    expect(view.text).toBe('$(warning) Flows 60% / 75%');
+    expect(view.tooltip).toContain('below the 75% threshold. 2 more Flows need a test.');
+    expect(view.warning).toBe(true);
+    expect(statusBarView('dev', report({ ready: false, flowsNeeded: 1 })).tooltip).toContain(
+      '1 more Flow needs a test.',
+    );
+  });
+
+  it('shows loading and errors', () => {
+    expect(statusBarMessage('loading', 'dev')).toEqual({
+      text: '$(sync~spin) Flows',
+      tooltip: 'Reading Flow coverage from dev…',
+      warning: false,
+    });
+    expect(statusBarMessage('loading').tooltip).toBe('Reading Flow coverage…');
+    expect(statusBarMessage('error', 'offline')).toEqual({
+      text: '$(error) Flows',
+      tooltip: "Flow coverage couldn't be read: offline. Click to open the Flow Coverage sidebar.",
+      warning: true,
+    });
+    expect(statusBarMessage('error').tooltip).toBe(
+      "Flow coverage couldn't be read. Click to open the Flow Coverage sidebar.",
+    );
+  });
+});
+
+describe('scaffolding from the sidebar and the Flow page', () => {
+  const assets = { mermaidUri: 'vscode-resource:/mermaid.min.js', cspSource: 'vscode-resource:', nonce: 'n0nce' };
+  const messages = (html: string) =>
+    [...html.matchAll(/data-message="([^"]*)"/g)].map((m) => JSON.parse((m[1] ?? '').replace(/&quot;/g, '"')));
+
+  it('offers a test for each Flow with no test, and for all of them when there are several', () => {
+    const one = sidebarHtml({ kind: 'ready', org: 'dev', report: report(), now: NOW }, assets);
+    expect(one).toContain('aria-label="Scaffold an Apex test for Case_Escalation">+ Test</button>');
+    expect(messages(one)).toContainEqual({ type: 'scaffold', flowNames: ['Case_Escalation'] });
+    expect(one).not.toContain('Scaffold tests for all');
+
+    const several = sidebarHtml(
+      {
+        kind: 'ready',
+        org: 'dev',
+        now: NOW,
+        report: report({
+          flows: [
+            readinessFlow('Case_Escalation', false, 0),
+            readinessFlow('Lead_Untested', false, 0),
+            readinessFlow('ns__Managed', false, 0),
+          ],
+        }),
+      },
+      assets,
+    );
+    expect(several).toContain('>Scaffold tests for all 2</button>');
+    expect(messages(several)).toContainEqual({ type: 'scaffold', flowNames: ['Case_Escalation', 'Lead_Untested'] });
+    expect(messages(several)).not.toContainEqual({ type: 'scaffold', flowNames: ['ns__Managed'] });
+  });
+
+  it('offers a test on the page of a Flow no test runs', () => {
+    const uncovered = { flow: { ...allTests, covered: false, tests: [] } as FlowCoverage };
+    const html = flowHtml(uncovered, true, assets, true);
+    expect(html).toContain('>Scaffold an Apex test</button>');
+    expect(messages(html)).toEqual([{ type: 'scaffold', flowNames: ['Account_Flow'] }]);
+    expect(html).toContain('<script nonce="n0nce">');
+    expect(flowHtml(uncovered, true, assets)).not.toContain('Scaffold');
+    expect(flowHtml({ flow: allTests }, true, assets, true)).not.toContain('Scaffold an Apex test');
   });
 });
