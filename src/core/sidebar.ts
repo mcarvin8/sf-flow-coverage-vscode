@@ -219,7 +219,7 @@ const CSS = `
     .group summary::before { content: '›'; display: inline-block; width: 12px; transition: transform .1s; }
     .group[open] summary::before { transform: rotate(90deg); }
     .group summary > span:first-child { flex: 1; }
-    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; width: 100%; text-align: left; background: none; border: 0; border-radius: 3px; padding: 3px 6px 3px 12px; cursor: pointer; }
+    .row { box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; width: 100%; text-align: left; background: none; border: 0; border-radius: 3px; padding: 3px 6px 3px 12px; cursor: pointer; }
     div.row { cursor: default; }
     button.row:hover { background: var(--vscode-list-hoverBackground); }
     button.row:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
