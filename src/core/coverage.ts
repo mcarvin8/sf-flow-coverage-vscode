@@ -6,6 +6,9 @@ import type {
   FlowDiagramGraph,
   LedgerSnapshot,
   ReadinessResult,
+  ScaffoldOptions,
+  ScaffoldOrgReaders,
+  ScaffoldResult,
   SourceFlow,
   TakeSnapshotOptions,
   TakeSnapshotResult,
@@ -17,12 +20,17 @@ import type {
 export type CoverageApi = CoverageSource &
   Required<Pick<CoverageSource, 'getTestMethodCoverage' | 'getFlowDiagramGraph'>>;
 
-/** The org, signed in: its coverage reader, its Id (the ledger's folder name), and its connection for snapshots. */
+/** What sf-flow-coverage reads from an org to scaffold tests with its required fields and rules. */
+type ScaffoldConnection = Parameters<
+  typeof import('sf-flow-coverage', { with: { 'resolution-mode': 'import' }}).orgScaffoldReaders
+>[0];
+
+/** The org, signed in: its coverage reader, its Id (the ledger's folder name), and its connection for snapshots and scaffolding. */
 export type ConnectedOrg = {
   api: CoverageApi;
   orgId: string;
   username?: string;
-  connection: TakeSnapshotOptions['connection'];
+  connection: TakeSnapshotOptions['connection'] & ScaffoldConnection;
 };
 
 /** The parts of sf-flow-coverage that turn what the org reports into reports, diagrams and snapshots. */
@@ -36,6 +44,8 @@ export type Flowcov = {
     warnings?: string[],
   ): DriftResult;
   takeSnapshot(options: TakeSnapshotOptions): Promise<TakeSnapshotResult>;
+  scaffoldTests(options: ScaffoldOptions): Promise<ScaffoldResult>;
+  orgScaffoldReaders(connection: ScaffoldConnection): ScaffoldOrgReaders;
   buildReadinessReport(options: { source: CoverageSource }): Promise<ReadinessResult>;
   /** Each element run by a test or not. */
   coverageDiagram(graph: FlowDiagramGraph, coveredElementNames: readonly string[]): string | undefined;
@@ -157,6 +167,15 @@ ${projectDir}`,
     });
     this.drifts.clear();
     return result;
+  }
+
+  /**
+   * Writes an Apex test class for each Flow, as `sf flowcov scaffold --target-org` does, reading
+   * required fields and rules from the org. Classes that already exist are skipped, not overwritten.
+   */
+  public async scaffold(flowNames: string[], projectDir: string): Promise<ScaffoldResult> {
+    const [org, flowcov] = await Promise.all([this.org(), this.flowcov()]);
+    return flowcov.scaffoldTests({ flowNames, projectDir, ...flowcov.orgScaffoldReaders(org.connection) });
   }
 
   /** Forgets the drift comparison, after a Flow file changes. */

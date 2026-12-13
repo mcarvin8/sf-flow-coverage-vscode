@@ -5,7 +5,9 @@ import { findTestClass } from './core/apexTests.js';
 import { type ConnectedOrg, TestCoverageCache } from './core/coverage.js';
 import { diagramHtml, flowHtml, type WebviewAssets } from './core/diagramHtml.js';
 import { classLens, methodLenses } from './core/lenses.js';
+import { canScaffold, scaffoldableFlows, scaffoldSummary } from './core/scaffold.js';
 import { type OpenTestClass, type SidebarMessage, type SidebarState, sidebarHtml } from './core/sidebar.js';
+import { type StatusBarView, statusBarMessage, statusBarView } from './core/statusBar.js';
 import { connectOrg, flowcov, targetOrg } from './org.js';
 
 const NAME = 'SF Flow Coverage';
@@ -16,34 +18,47 @@ let extensionUri: vscode.Uri;
 const caches = new Map<string, { org: string; cache: TestCoverageCache }>();
 const coverageChanged = new vscode.EventEmitter<void>();
 
+/** No org is set for the folder: not an error to flag in the status bar, since the project may not use one. */
+class NoOrgError extends Error {}
+
 export function activate(context: vscode.ExtensionContext): void {
   output = vscode.window.createOutputChannel(NAME);
   extensionUri = context.extensionUri;
   const sidebar = new Sidebar();
+  const statusBar = new StatusBar();
   context.subscriptions.push(
     output,
     coverageChanged,
+    statusBar,
     vscode.window.registerWebviewViewProvider('sfFlowCoverage.sidebar', sidebar),
     vscode.languages.registerCodeLensProvider(
       [{ language: 'apex' }, { scheme: 'file', pattern: '**/*.cls' }],
       new FlowCoverageLenses(),
     ),
     vscode.commands.registerCommand('sfFlowCoverage.refresh', refresh),
+    vscode.commands.registerCommand('sfFlowCoverage.scaffoldTests', pickAndScaffold),
     vscode.commands.registerCommand('sfFlowCoverage.showDiagram', (folder: string, ...ref: [string, string, string]) =>
       showTestFlow(vscode.Uri.parse(folder), ...ref),
     ),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration('sfFlowCoverage')) refresh();
     }),
-    vscode.window.onDidChangeActiveTextEditor(() => sidebar.update()),
+    vscode.window.onDidChangeActiveTextEditor(() => {
+      sidebar.update();
+      statusBar.update();
+    }),
     vscode.workspace.onDidSaveTextDocument((document) => {
       if (/\.flow-meta\.xml$/i.test(document.fileName)) {
         for (const { cache } of caches.values()) cache.clearDrift();
         sidebar.update();
       } else if (document === vscode.window.activeTextEditor?.document) sidebar.update();
     }),
-    coverageChanged.event(() => sidebar.update()),
+    coverageChanged.event(() => {
+      sidebar.update();
+      statusBar.update();
+    }),
   );
+  statusBar.update();
 }
 
 function refresh(): void {
@@ -64,7 +79,7 @@ async function cacheFor(folder: vscode.WorkspaceFolder): Promise<{ org: string; 
   const setting = vscode.workspace.getConfiguration('sfFlowCoverage', folder).get<string>('targetOrg');
   const org = await targetOrg(folder.uri.fsPath, setting);
   if (!org) {
-    throw new Error(
+    throw new NoOrgError(
       'No org to read coverage from. Set a default org (sf config set target-org) or the sfFlowCoverage.targetOrg setting.',
     );
   }
@@ -153,6 +168,9 @@ class Sidebar implements vscode.WebviewViewProvider {
       case 'takeSnapshot':
         takeSnapshot(folder).then(() => this.update());
         break;
+      case 'scaffold':
+        scaffold(folder, message.flowNames);
+        break;
       case 'openFile':
         vscode.window.showTextDocument(vscode.Uri.joinPath(folder.uri, message.path));
         break;
@@ -183,6 +201,124 @@ async function takeSnapshot(folder: vscode.WorkspaceFolder): Promise<void> {
   } catch (error) {
     const message = log('Snapshot', error);
     vscode.window.showErrorMessage(`${NAME}: the snapshot couldn't be taken. ${message}`);
+  }
+}
+
+/** The org's Flow coverage against the threshold, in the status bar. Click it to open the sidebar. */
+class StatusBar implements vscode.Disposable {
+  private readonly item = vscode.window.createStatusBarItem('sfFlowCoverage.status', vscode.StatusBarAlignment.Left, 0);
+  private generation = 0;
+
+  public constructor() {
+    this.item.name = 'Flow Coverage';
+    this.item.command = 'workbench.view.extension.sfFlowCoverage';
+  }
+
+  public async update(): Promise<void> {
+    const generation = ++this.generation;
+    const show = (view: StatusBarView) => {
+      if (generation !== this.generation) return;
+      this.item.text = view.text;
+      this.item.tooltip = view.tooltip;
+      this.item.backgroundColor = view.warning ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
+      this.item.show();
+    };
+    const folder = currentFolder();
+    if (!folder || !vscode.workspace.getConfiguration('sfFlowCoverage', folder).get<boolean>('statusBar', true)) {
+      this.item.hide();
+      return;
+    }
+    try {
+      const { org, cache } = await cacheFor(folder);
+      const loading = setTimeout(() => show(statusBarMessage('loading', org)), 150);
+      try {
+        show(statusBarView(org, await cache.readiness()));
+      } finally {
+        clearTimeout(loading);
+      }
+    } catch (error) {
+      if (error instanceof NoOrgError) {
+        if (generation === this.generation) this.item.hide();
+        return;
+      }
+      show(statusBarMessage('error', log('Status bar', error)));
+    }
+  }
+
+  public dispose(): void {
+    this.item.dispose();
+  }
+}
+
+/** Asks which Flows with no test to scaffold tests for, from the command palette. */
+async function pickAndScaffold(): Promise<void> {
+  const folder = currentFolder();
+  if (!folder) {
+    vscode.window.showErrorMessage(`${NAME}: open a Salesforce DX project folder.`);
+    return;
+  }
+  try {
+    const { org, cache } = await cacheFor(folder);
+    const flows = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Window, title: `${NAME}: reading Flows with no test` },
+      async () => scaffoldableFlows(await cache.readiness()),
+    );
+    if (flows.length === 0) {
+      vscode.window.showInformationMessage(`${NAME}: every counted Flow in ${org} has a test.`);
+      return;
+    }
+    const picked = await vscode.window.showQuickPick(
+      flows.map((label) => ({ label })),
+      {
+        canPickMany: true,
+        title: 'Scaffold Apex tests for Flows with no test',
+        placeHolder: `Flows in ${org} that no test runs`,
+      },
+    );
+    if (picked?.length)
+      await scaffold(
+        folder,
+        picked.map((item) => item.label),
+      );
+  } catch (error) {
+    const message = log('Scaffold', error);
+    vscode.window.showErrorMessage(`${NAME}: ${message}`);
+  }
+}
+
+/** Writes Apex test classes for the Flows, as sf flowcov scaffold --target-org does, and opens the new class. */
+async function scaffold(folder: vscode.WorkspaceFolder, flowNames: string[]): Promise<void> {
+  try {
+    const { cache } = await cacheFor(folder);
+    const result = await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: `${NAME}: scaffolding ${flowNames.length === 1 ? `a test for ${flowNames[0]}` : `${flowNames.length} tests`}…`,
+      },
+      () => cache.scaffold(flowNames, folder.uri.fsPath),
+    );
+    const summary = scaffoldSummary(result);
+    for (const file of summary.files) output.appendLine(`Created ${vscode.workspace.asRelativePath(file)}`);
+    for (const warning of summary.warnings) output.appendLine(warning);
+    const [first] = summary.files;
+    if (summary.files.length === 1 && first) await vscode.window.showTextDocument(vscode.Uri.file(first));
+    if (summary.message) {
+      const more = summary.files.length > 1 || summary.warnings.length ? ['Show Output'] : [];
+      vscode.window.showInformationMessage(`${NAME}: ${summary.message}`, ...more).then((choice) => {
+        if (choice) output.show();
+      });
+    }
+    if (summary.warnings.length) {
+      const [only] = summary.warnings;
+      const text =
+        summary.warnings.length === 1 && only ? only : `${summary.warnings.length} warnings, in the output panel.`;
+      vscode.window.showWarningMessage(`${NAME}: ${text}`, 'Show Output').then((choice) => {
+        if (choice) output.show();
+      });
+    }
+  } catch (error) {
+    const message = log('Scaffold', error);
+    vscode.window.showErrorMessage(`${NAME}: tests couldn't be scaffolded. ${message}`);
   }
 }
 
@@ -253,6 +389,7 @@ class FlowCoverageLenses implements vscode.CodeLensProvider {
 async function openPage(
   title: string,
   work: () => Promise<((assets: WebviewAssets) => string) | undefined>,
+  onMessage?: (message: SidebarMessage) => void,
 ): Promise<void> {
   try {
     const render = await vscode.window.withProgress(
@@ -265,6 +402,10 @@ async function openPage(
       enableScripts: true,
       localResourceRoots: [mediaRoot],
     });
+    if (onMessage) {
+      const listener = panel.webview.onDidReceiveMessage(onMessage);
+      panel.onDidDispose(() => listener.dispose());
+    }
     panel.webview.html = render({
       mermaidUri: panel.webview.asWebviewUri(vscode.Uri.joinPath(mediaRoot, 'mermaid.min.js')).toString(),
       cspSource: panel.webview.cspSource,
@@ -299,13 +440,19 @@ function showTestFlow(folderUri: vscode.Uri, className: string, methodName: stri
 }
 
 function showFlow(folderUri: vscode.Uri, flowName: string, counted: boolean) {
-  return openPage(flowName, async () => {
-    const { cache } = await cacheFor(folderOf(folderUri));
-    const view = await cache.flowView(flowName);
-    if (!view) {
-      vscode.window.showInformationMessage(`${NAME}: ${flowName} isn't in the org anymore. Refresh to update.`);
-      return undefined;
-    }
-    return (assets) => flowHtml(view, counted, assets);
-  });
+  return openPage(
+    flowName,
+    async () => {
+      const { cache } = await cacheFor(folderOf(folderUri));
+      const view = await cache.flowView(flowName);
+      if (!view) {
+        vscode.window.showInformationMessage(`${NAME}: ${flowName} isn't in the org anymore. Refresh to update.`);
+        return undefined;
+      }
+      return (assets) => flowHtml(view, counted, assets, counted && canScaffold(flowName));
+    },
+    (message) => {
+      if (message.type === 'scaffold') scaffold(folderOf(folderUri), message.flowNames);
+    },
+  );
 }

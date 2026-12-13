@@ -44,7 +44,7 @@ Click **Flow Coverage** in the activity bar. The sidebar shows:
 
 - **Readiness**: the org's Flow coverage as Salesforce calculates it for deploying Flows as active, against the threshold, and how many more Flows need a test. It's the same number as `sf flowcov readiness`.
 - **Open test**: when an Apex test class is open in the editor, each of its test methods with the Flows it runs and how many of their elements. Click a Flow to open its diagram as that test sees it.
-- **The org's Flows**, grouped as no test, partly covered, fully covered, and screen Flows, which no Apex test can run. Click a Flow to open its diagram with every test's coverage and the tests that run it.
+- **The org's Flows**, grouped as no test, partly covered, fully covered, and screen Flows, which no Apex test can run. Click a Flow to open its diagram with every test's coverage and the tests that run it. Each Flow with no test has a **+ Test** button to [scaffold a test](#scaffold-a-test) for it.
 - **Drift from source**: the Flows whose active version in the org differs from the project's file (±), that are active in the org with no file (−), or that have an active file the org doesn't run (+), as `sf flowcov drift` reports them. It compares the org's latest snapshot in the [Flow ledger](https://github.com/mcarvin8/sf-flow-coverage/blob/main/docs/ledger.md), and the card says how old that snapshot is. Click a Flow to open its file.
 
 **Take snapshot** saves a snapshot of the org to the ledger, as `sf flowcov snapshot` does, and compares again. Commit it like any other file. **Check readiness**, or the refresh button in the sidebar's title bar, reads the coverage again.
@@ -67,11 +67,22 @@ The labels and the sidebar show the coverage the org recorded at the last test r
 
 Each method's Flows are each Flow's active version, or its latest version when none is active.
 
+### Scaffold a test
+
+For a Flow no test runs, click **+ Test** beside it in the sidebar, **Scaffold an Apex test** on its page, or **Scaffold tests for all** under the sidebar's No test group. The command **SF Flow Coverage: Scaffold Tests for Flows with No Test** lets you pick the Flows from a list.
+
+Each writes an Apex test class to the project, as `sf flowcov scaffold --target-org` does: it reads the Flow's file, and reads the org's required fields, validation rules, lookup filters, email alert recipients, and the picklist values each record type allows, so the records the test inserts meet them where they can. A single new class opens in the editor. Fill in its TODOs, deploy it, and run it with code coverage to see its Flow coverage. A class that already exists isn't overwritten. Managed package Flows are left out, since the project has no file for them.
+
+### Status bar
+
+The status bar shows the org's Flow coverage as Salesforce calculates it for deploying Flows as active: `Flows 82%` when it meets the threshold, or `Flows 60% / 75%` with a warning color when it doesn't. Hover for how many more Flows need a test, and click to open the sidebar. Turn it off with `sfFlowCoverage.statusBar`.
+
 ## Settings
 
 | Setting | Default | Description |
 | --- | --- | --- |
 | `sfFlowCoverage.targetOrg` | (empty) | Org alias or username to read Flow test coverage from. Empty uses the project's default org. |
+| `sfFlowCoverage.statusBar` | `true` | Show the org's Flow coverage in the status bar. |
 | `sfFlowCoverage.ledgerDir` | `flow-ledger` | Folder of the Flow ledger, relative to the project. Drift compares the org's latest snapshot there with source, and **Take snapshot** saves new ones there. |
 
 ## Issues

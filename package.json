@@ -67,6 +67,10 @@
       {
         "command": "sfFlowCoverage.showDiagram",
         "title": "SF Flow Coverage: Show Flow Diagram"
+      },
+      {
+        "command": "sfFlowCoverage.scaffoldTests",
+        "title": "SF Flow Coverage: Scaffold Tests for Flows with No Test"
       }
     ],
     "menus": {
@@ -96,6 +100,11 @@
           "type": "string",
           "default": "flow-ledger",
           "description": "Folder of the Flow ledger (sf flowcov snapshot --ledger-dir), relative to the project. The sidebar compares the org's latest snapshot there with the project's Flow files, and Take snapshot saves new ones there."
+        },
+        "sfFlowCoverage.statusBar": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the org's Flow coverage, as Salesforce calculates it for deploying Flows as active, in the status bar."
         }
       }
     }
@@ -112,7 +121,7 @@
   },
   "dependencies": {
     "@salesforce/core": "9.6.0",
-    "sf-flow-coverage": "0.17.0"
+    "sf-flow-coverage": "0.18.0"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
