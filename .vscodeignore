@@ -3,6 +3,7 @@
 !media/**
 !node_modules/**
 !LICENSE.md
+!images/icon.png
 !README.md
 !CHANGELOG.md
 !package.json
