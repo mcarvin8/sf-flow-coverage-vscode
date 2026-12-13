@@ -1,11 +1,12 @@
 import { randomBytes } from 'node:crypto';
+import { resolve } from 'node:path';
 import * as vscode from 'vscode';
 import { findTestClass } from './core/apexTests.js';
-import { type CoverageApi, TestCoverageCache } from './core/coverage.js';
+import { type ConnectedOrg, TestCoverageCache } from './core/coverage.js';
 import { diagramHtml, flowHtml, type WebviewAssets } from './core/diagramHtml.js';
 import { classLens, methodLenses } from './core/lenses.js';
 import { type OpenTestClass, type SidebarMessage, type SidebarState, sidebarHtml } from './core/sidebar.js';
-import { coverageApi, flowcov, targetOrg } from './org.js';
+import { connectOrg, flowcov, targetOrg } from './org.js';
 
 const NAME = 'SF Flow Coverage';
 
@@ -36,7 +37,10 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.window.onDidChangeActiveTextEditor(() => sidebar.update()),
     vscode.workspace.onDidSaveTextDocument((document) => {
-      if (document === vscode.window.activeTextEditor?.document) sidebar.update();
+      if (/\.flow-meta\.xml$/i.test(document.fileName)) {
+        for (const { cache } of caches.values()) cache.clearDrift();
+        sidebar.update();
+      } else if (document === vscode.window.activeTextEditor?.document) sidebar.update();
     }),
     coverageChanged.event(() => sidebar.update()),
   );
@@ -64,17 +68,23 @@ async function cacheFor(folder: vscode.WorkspaceFolder): Promise<{ org: string; 
       'No org to read coverage from. Set a default org (sf config set target-org) or the sfFlowCoverage.targetOrg setting.',
     );
   }
-  let api: Promise<CoverageApi> | undefined;
+  let connected: Promise<ConnectedOrg> | undefined;
   const cache = new TestCoverageCache(() => {
-    api ??= coverageApi(org);
-    api.catch(() => {
-      api = undefined;
+    connected ??= connectOrg(org);
+    connected.catch(() => {
+      connected = undefined;
     });
-    return api;
+    return connected;
   }, flowcov);
   const entry = { org, cache };
   caches.set(key, entry);
   return entry;
+}
+
+/** The ledger folder: the sfFlowCoverage.ledgerDir setting, relative to the project folder. */
+function ledgerDir(folder: vscode.WorkspaceFolder): string {
+  const setting = vscode.workspace.getConfiguration('sfFlowCoverage', folder).get<string>('ledgerDir');
+  return resolve(folder.uri.fsPath, setting?.trim() || 'flow-ledger');
 }
 
 /** The workspace folder of the active editor, else the first one. */
@@ -120,8 +130,13 @@ class Sidebar implements vscode.WebviewViewProvider {
       // Only show "loading" when reading takes a moment, so switching editors doesn't flicker.
       const loading = setTimeout(() => show({ kind: 'loading', org }), 150);
       try {
-        const [report, testClass] = await Promise.all([cache.readiness(), openTestClass(cache)]);
-        show({ kind: 'ready', org, report, testClass });
+        // The ledger is optional, so a problem reading it shows in the drift section rather than failing the sidebar.
+        const drift = cache.drift(ledgerDir(folder), folder.uri.fsPath).then(
+          (value) => ({ value, error: undefined }),
+          (error: unknown) => ({ value: undefined, error: log('Drift', error) }),
+        );
+        const [report, testClass, ledger] = await Promise.all([cache.readiness(), openTestClass(cache), drift]);
+        show({ kind: 'ready', org, report, testClass, drift: ledger.value, driftError: ledger.error, now: Date.now() });
       } finally {
         clearTimeout(loading);
       }
@@ -132,9 +147,42 @@ class Sidebar implements vscode.WebviewViewProvider {
 
   private handle(message: SidebarMessage): void {
     if (message.type === 'refresh') return refresh();
-    if (!this.folder) return;
-    if (message.type === 'openFlow') showFlow(this.folder.uri, message.flowName, message.counted);
-    else showTestFlow(this.folder.uri, message.className, message.methodName, message.flowName);
+    const folder = this.folder;
+    if (!folder) return;
+    switch (message.type) {
+      case 'takeSnapshot':
+        takeSnapshot(folder).then(() => this.update());
+        break;
+      case 'openFile':
+        vscode.window.showTextDocument(vscode.Uri.joinPath(folder.uri, message.path));
+        break;
+      case 'openFlow':
+        showFlow(folder.uri, message.flowName, message.counted);
+        break;
+      default:
+        showTestFlow(folder.uri, message.className, message.methodName, message.flowName);
+    }
+  }
+}
+
+/** Saves a snapshot of the org to the ledger, and offers to open it. */
+async function takeSnapshot(folder: vscode.WorkspaceFolder): Promise<void> {
+  try {
+    const { cache } = await cacheFor(folder);
+    const { file, activationsError } = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `${NAME}: reading active Flows and their coverage…` },
+      () => cache.takeSnapshot(ledgerDir(folder), folder.uri.fsPath),
+    );
+    if (activationsError) log('Snapshot saved without activations', activationsError);
+    const shown = vscode.workspace.asRelativePath(file);
+    const choice = await vscode.window.showInformationMessage(
+      `${NAME}: saved snapshot to ${shown}${activationsError ? ', without who activated each Flow (see the output panel)' : ''}.`,
+      'Open',
+    );
+    if (choice) await vscode.window.showTextDocument(vscode.Uri.file(file));
+  } catch (error) {
+    const message = log('Snapshot', error);
+    vscode.window.showErrorMessage(`${NAME}: the snapshot couldn't be taken. ${message}`);
   }
 }
 

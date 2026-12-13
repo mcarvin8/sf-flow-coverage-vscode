@@ -42,7 +42,9 @@ Click **Flow Coverage** in the activity bar. The sidebar shows:
 - **Open test**: when an Apex test class is open in the editor, each of its test methods with the Flows it runs and how many of their elements. Click a Flow to open its diagram as that test sees it.
 - **The org's Flows**, grouped as no test, partly covered, fully covered, and screen Flows, which no Apex test can run. Click a Flow to open its diagram with every test's coverage and the tests that run it.
 
-**Check readiness**, or the refresh button in the sidebar's title bar, reads the coverage again.
+- **Drift from source**: the Flows whose active version in the org differs from the project's file (±), that are active in the org with no file (−), or that have an active file the org doesn't run (+), as `sf flowcov drift` reports them. It compares the org's latest snapshot in the [Flow ledger](https://github.com/mcarvin8/sf-flow-coverage/blob/main/docs/ledger.md), and the card says how old that snapshot is. Click a Flow to open its file.
+
+**Take snapshot** saves a snapshot of the org to the ledger, as `sf flowcov snapshot` does, and compares again. Commit it like any other file. **Check readiness**, or the refresh button in the sidebar's title bar, reads the coverage again.
 
 ### Above each test
 
@@ -65,6 +67,7 @@ Each method's Flows are each Flow's active version, or its latest version when n
 | Setting | Default | Description |
 | --- | --- | --- |
 | `sfFlowCoverage.targetOrg` | (empty) | Org alias or username to read Flow test coverage from. Empty uses the project's default org. |
+| `sfFlowCoverage.ledgerDir` | `flow-ledger` | Folder of the Flow ledger, relative to the project. Drift compares the org's latest snapshot there with source, and **Take snapshot** saves new ones there. |
 
 ## Issues
 

@@ -1,16 +1,25 @@
 import type {
+  DriftFlow,
+  DriftResult,
   FlowCoverage,
   FlowDiagramGraph,
+  LedgerSnapshot,
   ReadinessResult,
   TestMethodCoverage,
   TestMethodFlow,
 } from 'sf-flow-coverage';
 import { describe, expect, it, vi } from 'vitest';
 import { blankCommentsAndStrings, findTestClass } from '../src/core/apexTests.js';
-import { type CoverageApi, type Flowcov, TestCoverageCache, type TestFlowView } from '../src/core/coverage.js';
+import {
+  type ConnectedOrg,
+  type CoverageApi,
+  type Flowcov,
+  TestCoverageCache,
+  type TestFlowView,
+} from '../src/core/coverage.js';
 import { diagramHtml, escapeHtml, flowHtml } from '../src/core/diagramHtml.js';
 import { classLens, methodLenses } from '../src/core/lenses.js';
-import { sidebarHtml } from '../src/core/sidebar.js';
+import { ago, sidebarHtml } from '../src/core/sidebar.js';
 
 describe('findTestClass', () => {
   it('finds the test class and its @IsTest and testMethod methods, with their lines', () => {
@@ -183,18 +192,34 @@ function fakeApi(overrides: Partial<CoverageApi> = {}): CoverageApi {
   } as CoverageApi;
 }
 
+const connected = (api: CoverageApi): ConnectedOrg => ({
+  api,
+  orgId: '00D000000000001AAA',
+  username: 'ada@example.com',
+  connection: { instanceUrl: 'https://example.my.salesforce.com' } as ConnectedOrg['connection'],
+});
+
+const snapshotAt = (takenAt: string) => ({ takenAt, trigger: 'ci' }) as LedgerSnapshot;
+
+const driftResult = (flows: DriftFlow[]): DriftResult =>
+  ({ flows, drifted: flows.some((f) => f.status !== 'matches'), warnings: [] }) as unknown as DriftResult;
+
 function fakeFlowcov(overrides: Partial<Flowcov> = {}): Flowcov {
   return {
     buildReadinessReport: vi.fn(async () => report()),
     coverageDiagram: vi.fn(() => 'flowchart all'),
     testCoverageDiagram: vi.fn(() => 'flowchart one'),
+    readSnapshots: vi.fn(async () => [snapshotAt('2026-12-12T10:00:00Z'), snapshotAt('2026-12-13T10:00:00Z')]),
+    readSourceFlows: vi.fn(async () => ({ flows: new Map(), warnings: ['Skipped one'] })),
+    driftFromSource: vi.fn(() => driftResult([{ flowName: 'A', status: 'differs' }])),
+    takeSnapshot: vi.fn(async () => ({ snapshot: snapshotAt('2026-12-13T11:00:00Z'), file: 'ledger/x.json' })),
     ...overrides,
   };
 }
 
 const cacheWith = (api: Partial<CoverageApi> = {}, flowcov: Partial<Flowcov> = {}) =>
   new TestCoverageCache(
-    async () => fakeApi(api),
+    async () => connected(fakeApi(api)),
     async () => fakeFlowcov(flowcov),
   );
 
@@ -202,7 +227,7 @@ describe('TestCoverageCache', () => {
   it('reads each class once, finds methods without case, and reads again after clear', async () => {
     const api = fakeApi();
     const cache = new TestCoverageCache(
-      async () => api,
+      async () => connected(api),
       async () => fakeFlowcov(),
     );
     expect((await cache.method('accountflowtest', 'CREATESTASK'))?.methodName).toBe('createsTask');
@@ -224,7 +249,7 @@ describe('TestCoverageCache', () => {
     const flowcov = fakeFlowcov();
     const api = fakeApi();
     const cache = new TestCoverageCache(
-      async () => api,
+      async () => connected(api),
       async () => flowcov,
     );
     expect((await cache.readiness()).salesforceCoveragePercent).toBe(82.4);
@@ -234,6 +259,63 @@ describe('TestCoverageCache', () => {
     cache.clear();
     await cache.readiness();
     expect(flowcov.buildReadinessReport).toHaveBeenCalledTimes(2);
+  });
+
+  it('compares the latest snapshot with source, once until a Flow file changes', async () => {
+    const flowcov = fakeFlowcov();
+    const cache = new TestCoverageCache(
+      async () => connected(fakeApi()),
+      async () => flowcov,
+    );
+    const drift = await cache.drift('/p/flow-ledger', '/p');
+    expect(flowcov.readSnapshots).toHaveBeenCalledWith('/p/flow-ledger', '00D000000000001AAA');
+    expect(flowcov.driftFromSource).toHaveBeenCalledWith(
+      snapshotAt('2026-12-13T10:00:00Z'),
+      new Map(),
+      { kind: 'source', projectDir: '/p' },
+      ['Skipped one'],
+    );
+    expect(drift).toEqual({
+      orgId: '00D000000000001AAA',
+      snapshot: { takenAt: '2026-12-13T10:00:00Z', trigger: 'ci' },
+      drift: driftResult([{ flowName: 'A', status: 'differs' }]),
+    });
+    await cache.drift('/p/flow-ledger', '/p');
+    expect(flowcov.readSnapshots).toHaveBeenCalledTimes(1);
+    cache.clearDrift();
+    await cache.drift('/p/flow-ledger', '/p');
+    expect(flowcov.readSnapshots).toHaveBeenCalledTimes(2);
+  });
+
+  it('has no drift without a snapshot of the org, and passes on other ledger errors', async () => {
+    const missing = Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    expect(await cacheWith({}, { readSnapshots: async () => Promise.reject(missing) }).drift('l', 'p')).toEqual({
+      orgId: '00D000000000001AAA',
+    });
+    expect(await cacheWith({}, { readSnapshots: async () => [] }).drift('l', 'p')).toEqual({
+      orgId: '00D000000000001AAA',
+    });
+    await expect(
+      cacheWith({}, { readSnapshots: async () => Promise.reject(new Error('bad JSON')) }).drift('l', 'p'),
+    ).rejects.toThrow('bad JSON');
+  });
+
+  it('takes a snapshot of the signed-in org, then compares again', async () => {
+    const flowcov = fakeFlowcov();
+    const cache = new TestCoverageCache(
+      async () => connected(fakeApi()),
+      async () => flowcov,
+    );
+    await cache.drift('l', 'p');
+    expect((await cache.takeSnapshot('l', 'p')).file).toBe('ledger/x.json');
+    expect(flowcov.takeSnapshot).toHaveBeenCalledWith({
+      connection: { instanceUrl: 'https://example.my.salesforce.com' },
+      org: { orgId: '00D000000000001AAA', username: 'ada@example.com' },
+      ledgerDir: 'l',
+      projectDir: 'p',
+    });
+    await cache.drift('l', 'p');
+    expect(flowcov.readSnapshots).toHaveBeenCalledTimes(2);
   });
 
   it("draws the Flow with this test's elements and all tests' elements, from the same version", async () => {
@@ -350,6 +432,8 @@ describe('flowHtml', () => {
   });
 });
 
+const NOW = Date.parse('2026-12-13T12:00:00Z');
+
 describe('sidebarHtml', () => {
   const assets = { cspSource: 'vscode-resource:', nonce: 'n0nce' };
   const messageOf = (html: string, text: string) => {
@@ -365,7 +449,7 @@ describe('sidebarHtml', () => {
   };
 
   it("shows Salesforce's coverage against the threshold, and the Flows grouped by coverage", () => {
-    const html = sidebarHtml({ kind: 'ready', org: 'dev', report: report() }, assets);
+    const html = sidebarHtml({ kind: 'ready', org: 'dev', report: report(), now: NOW }, assets);
     expect(html).toContain('<span class="percent">82.4%</span>');
     expect(html).toContain('✓ Ready to deploy as active');
     expect(html).toContain('style="width:82.4%"');
@@ -397,6 +481,7 @@ describe('sidebarHtml', () => {
       {
         kind: 'ready',
         org: 'dev',
+        now: NOW,
         report: report({
           ready: false,
           flowsNeeded: 2,
@@ -415,7 +500,7 @@ describe('sidebarHtml', () => {
     expect(html).toContain('Every counted Flow has a test.');
     expect(html).toContain('No active screen Flows.');
     expect(
-      sidebarHtml({ kind: 'ready', org: 'dev', report: report({ ready: false, flowsNeeded: 1 }) }, assets),
+      sidebarHtml({ kind: 'ready', org: 'dev', report: report({ ready: false, flowsNeeded: 1 }), now: NOW }, assets),
     ).toContain('✗ 1 more Flow needs a test');
   });
 
@@ -424,6 +509,7 @@ describe('sidebarHtml', () => {
       {
         kind: 'ready',
         org: 'dev',
+        now: NOW,
         report: report(),
         testClass: {
           name: 'AccountFlowTest',
@@ -462,5 +548,68 @@ describe('sidebarHtml', () => {
     const error = sidebarHtml({ kind: 'error', message: 'No <org>.' }, assets);
     expect(error).toContain("Flow coverage couldn't be read.");
     expect(error).toContain('No &lt;org&gt;.');
+  });
+});
+
+describe('ago', () => {
+  it('says how long ago, in the largest whole unit', () => {
+    expect(ago('2026-12-13T11:59:30Z', NOW)).toBe('just now');
+    expect(ago('2026-12-13T11:55:00Z', NOW)).toBe('5 min ago');
+    expect(ago('2026-12-13T10:00:00Z', NOW)).toBe('2h ago');
+    expect(ago('2026-12-12T10:00:00Z', NOW)).toBe('1 day ago');
+    expect(ago('2026-12-10T10:00:00Z', NOW)).toBe('3 days ago');
+  });
+});
+
+describe('sidebar drift', () => {
+  const assets = { cspSource: 'vscode-resource:', nonce: 'n0nce' };
+  const ready = (extra: object) =>
+    sidebarHtml({ kind: 'ready', org: 'dev', report: report(), now: NOW, ...extra }, assets);
+
+  it("shows the snapshot's age and the Flows that differ from source, linked to their files", () => {
+    const html = ready({
+      drift: {
+        orgId: '00D1',
+        snapshot: { takenAt: '2026-12-13T10:00:00Z', trigger: 'ci' },
+        drift: driftResult([
+          { flowName: 'Same', status: 'matches', path: 'flows/Same.flow-meta.xml' },
+          { flowName: 'Lead_<Assignment>', status: 'differs', path: 'flows/Lead.flow-meta.xml' },
+          { flowName: 'Legacy_Router', status: 'only-in-org' },
+          { flowName: 'New_Flow', status: 'only-in-source', path: 'flows/New_Flow.flow-meta.xml' },
+          { flowName: 'Unreadable', status: 'unknown' },
+        ]),
+      },
+    });
+    expect(html).toContain('<span>snapshot 2h ago</span>');
+    expect(html).toMatch(/<summary><span>Drift from source<\/span><span class="count">3<\/span>/);
+    expect(html).toContain('Lead_&lt;Assignment&gt;</span><span class="count">differs</span>');
+    expect(html).toContain('Legacy_Router</span><span class="count">org only</span>');
+    expect(html).toContain('New_Flow</span><span class="count">source only</span>');
+    expect(html).not.toContain('Same</span>');
+    expect(html).not.toContain('Unreadable');
+    const before = (text: string) => {
+      const head = html.slice(0, html.indexOf(text));
+      const attribute = [...head.matchAll(/data-message="([^"]*)"/g)].at(-1)?.[1] ?? '';
+      return JSON.parse(attribute.replace(/&quot;/g, '"'));
+    };
+    expect(before('Lead_&lt;Assignment&gt;</span>')).toEqual({ type: 'openFile', path: 'flows/Lead.flow-meta.xml' });
+    expect(before('Legacy_Router</span>')).toEqual({ type: 'openFlow', flowName: 'Legacy_Router', counted: true });
+    expect(before('>Take snapshot')).toEqual({ type: 'takeSnapshot' });
+  });
+
+  it('says when every Flow matches, when there is no snapshot, and when the ledger cannot be read', () => {
+    const matching = ready({
+      drift: {
+        orgId: '00D1',
+        snapshot: { takenAt: '2026-12-13T11:59:59Z', trigger: 'manual' },
+        drift: driftResult([]),
+      },
+    });
+    expect(matching).toContain('Every Flow matches source.');
+    expect(matching).toContain('snapshot just now');
+    const none = ready({ drift: { orgId: '00D1' } });
+    expect(none).toContain('No snapshot of this org in the ledger yet.');
+    expect(none).not.toContain('<span>snapshot');
+    expect(ready({ driftError: 'bad <JSON>' })).toContain("The ledger couldn't be read: bad &lt;JSON&gt;");
   });
 });

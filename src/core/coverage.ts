@@ -1,8 +1,14 @@
 import type {
   CoverageSource,
+  DriftAgainst,
+  DriftResult,
   FlowCoverage,
   FlowDiagramGraph,
+  LedgerSnapshot,
   ReadinessResult,
+  SourceFlow,
+  TakeSnapshotOptions,
+  TakeSnapshotResult,
   TestMethodCoverage,
   TestMethodFlow,
 } from 'sf-flow-coverage' with { 'resolution-mode': 'import' };
@@ -11,8 +17,25 @@ import type {
 export type CoverageApi = CoverageSource &
   Required<Pick<CoverageSource, 'getTestMethodCoverage' | 'getFlowDiagramGraph'>>;
 
-/** The parts of sf-flow-coverage that turn what the org reports into reports and diagrams. */
+/** The org, signed in: its coverage reader, its Id (the ledger's folder name), and its connection for snapshots. */
+export type ConnectedOrg = {
+  api: CoverageApi;
+  orgId: string;
+  username?: string;
+  connection: TakeSnapshotOptions['connection'];
+};
+
+/** The parts of sf-flow-coverage that turn what the org reports into reports, diagrams and snapshots. */
 export type Flowcov = {
+  readSnapshots(ledgerDir: string, orgId: string): Promise<LedgerSnapshot[]>;
+  readSourceFlows(projectDir: string): Promise<{ flows: Map<string, SourceFlow>; warnings: string[] }>;
+  driftFromSource(
+    snapshot: LedgerSnapshot,
+    source: Map<string, SourceFlow>,
+    against: Extract<DriftAgainst, { kind: 'source' }>,
+    warnings?: string[],
+  ): DriftResult;
+  takeSnapshot(options: TakeSnapshotOptions): Promise<TakeSnapshotResult>;
   buildReadinessReport(options: { source: CoverageSource }): Promise<ReadinessResult>;
   /** Each element run by a test or not. */
   coverageDiagram(graph: FlowDiagramGraph, coveredElementNames: readonly string[]): string | undefined;
@@ -39,6 +62,13 @@ export type TestFlowView = Drawing & {
 /** A Flow as all tests together see it, ready to show. */
 export type FlowView = Drawing & { flow: FlowCoverage };
 
+/** The org's latest ledger snapshot compared with the project's Flow files. Without a snapshot, only the org Id. */
+export type LedgerDrift = {
+  orgId: string;
+  snapshot?: Pick<LedgerSnapshot, 'takenAt' | 'trigger'>;
+  drift?: DriftResult;
+};
+
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 /** Salesforce Ids compare by their first 15 characters; the other 3 only encode case. */
 const sameId = (a: string, b: string) => a.slice(0, 15) === b.slice(0, 15);
@@ -61,11 +91,16 @@ function remember<T>(map: Map<string, Promise<T>>, key: string, load: () => Prom
 export class TestCoverageCache {
   private readonly classes = new Map<string, Promise<TestMethodCoverage[]>>();
   private readonly reports = new Map<string, Promise<ReadinessResult>>();
+  private readonly drifts = new Map<string, Promise<LedgerDrift>>();
 
   public constructor(
-    private readonly api: () => Promise<CoverageApi>,
+    private readonly org: () => Promise<ConnectedOrg>,
     private readonly flowcov: () => Promise<Flowcov>,
   ) {}
+
+  private async api(): Promise<CoverageApi> {
+    return (await this.org()).api;
+  }
 
   /** The coverage of each method of the class that ran a Flow. */
   public methods(className: string): Promise<TestMethodCoverage[]> {
@@ -87,9 +122,52 @@ export class TestCoverageCache {
     });
   }
 
+  /** The org's latest snapshot in the ledger compared with the project's Flow files. */
+  public drift(ledgerDir: string, projectDir: string): Promise<LedgerDrift> {
+    return remember(
+      this.drifts,
+      `${ledgerDir}
+${projectDir}`,
+      async () => {
+        const [{ orgId }, flowcov] = await Promise.all([this.org(), this.flowcov()]);
+        const snapshots = await flowcov.readSnapshots(ledgerDir, orgId).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return [];
+          throw error;
+        });
+        const latest = snapshots.at(-1);
+        if (!latest) return { orgId };
+        const { flows, warnings } = await flowcov.readSourceFlows(projectDir);
+        return {
+          orgId,
+          snapshot: { takenAt: latest.takenAt, trigger: latest.trigger },
+          drift: flowcov.driftFromSource(latest, flows, { kind: 'source', projectDir }, warnings),
+        };
+      },
+    );
+  }
+
+  /** Saves a snapshot of the org to the ledger, as `sf flowcov snapshot` does, and compares it with source again. */
+  public async takeSnapshot(ledgerDir: string, projectDir: string): Promise<TakeSnapshotResult> {
+    const [org, flowcov] = await Promise.all([this.org(), this.flowcov()]);
+    const result = await flowcov.takeSnapshot({
+      connection: org.connection,
+      org: { orgId: org.orgId, username: org.username },
+      ledgerDir,
+      projectDir,
+    });
+    this.drifts.clear();
+    return result;
+  }
+
+  /** Forgets the drift comparison, after a Flow file changes. */
+  public clearDrift(): void {
+    this.drifts.clear();
+  }
+
   public clear(): void {
     this.classes.clear();
     this.reports.clear();
+    this.drifts.clear();
   }
 
   /** The Flow as the test method sees it, with its diagram. Undefined when the method didn't run the Flow. */
