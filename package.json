@@ -80,7 +80,7 @@
     "vscode:prepublish": "npm run build"
   },
   "dependencies": {
-    "@salesforce/core": "9.6.6",
+    "@salesforce/core": "9.6.0",
     "sf-flow-coverage": "0.16.0"
   },
   "devDependencies": {
