@@ -1,0 +1,84 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+
+jobs:
+  release-please:
+    name: Release Please
+    runs-on: ubuntu-latest
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - name: Release Please
+        id: release
+        uses: googleapis/release-please-action@v5
+
+  # Coverage from main, so Codecov has a baseline for pull requests to compare against.
+  unit-tests:
+    name: Unit Tests (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "lts/*"
+          cache: npm
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Test
+        run: npm test
+
+      - name: Upload coverage
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage/lcov.info
+          fail_ci_if_error: true
+
+  release:
+    name: Publish
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "lts/*"
+          cache: npm
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Package
+        run: npx vsce package --out sf-flow-coverage-vscode.vsix
+
+      # Trusted publishing (OIDC): no token. Needs a trusted publishing policy on the mcarvin8 Marketplace
+      # publisher for this repository and this workflow file (release.yml), with no environment.
+      - name: Publish to the VS Code Marketplace
+        run: npx vsce publish --oidc --packagePath sf-flow-coverage-vscode.vsix
+
+      - name: Attach the package to the GitHub release
+        run: gh release upload "${{ needs.release-please.outputs.tag_name }}" sf-flow-coverage-vscode.vsix
+        env:
+          GH_TOKEN: ${{ github.token }}

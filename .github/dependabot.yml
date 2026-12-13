@@ -1,0 +1,30 @@
+---
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    versioning-strategy: increase
+    commit-message:
+      prefix: "build(npm)"
+    allow:
+      - dependency-type: "direct"
+    # @types/vscode must match engines.vscode (the oldest VS Code supported), or vsce package fails.
+    # Raise both together by hand when dropping support for older VS Code versions.
+    ignore:
+      - dependency-name: "@types/vscode"
+    groups:
+      npm:
+        patterns:
+          - "*"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    commit-message:
+      prefix: "build(github-actions)"
+    groups:
+      github-actions:
+        patterns:
+          - "*"

@@ -1,0 +1,96 @@
+{
+  "name": "sf-flow-coverage-vscode",
+  "displayName": "SF Flow Coverage",
+  "description": "See which Salesforce Flows each Apex test method runs, right above the test, and open a Flow's diagram with each element marked as run by this test, by other tests, or by none.",
+  "version": "0.0.0",
+  "publisher": "mcarvin8",
+  "license": "MIT",
+  "author": "Matt Carvin",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mcarvin8/sf-flow-coverage-vscode.git"
+  },
+  "bugs": {
+    "url": "https://github.com/mcarvin8/sf-flow-coverage-vscode/issues"
+  },
+  "homepage": "https://github.com/mcarvin8/sf-flow-coverage-vscode#readme",
+  "keywords": [
+    "salesforce",
+    "sfdx",
+    "sf",
+    "flow",
+    "apex",
+    "test",
+    "coverage"
+  ],
+  "categories": [
+    "Testing",
+    "Visualization"
+  ],
+  "engines": {
+    "vscode": "^1.150.0"
+  },
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "workspaceContains:sfdx-project.json"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "sfFlowCoverage.refresh",
+        "title": "SF Flow Coverage: Refresh"
+      },
+      {
+        "command": "sfFlowCoverage.showDiagram",
+        "title": "SF Flow Coverage: Show Flow Diagram"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "sfFlowCoverage.showDiagram",
+          "when": "false"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "SF Flow Coverage",
+      "properties": {
+        "sfFlowCoverage.targetOrg": {
+          "type": "string",
+          "default": "",
+          "description": "Org alias or username to read Flow test coverage from. Empty uses the project's default org (sf config target-org)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsc -p . && node -e \"require('node:fs').cpSync('node_modules/mermaid/dist/mermaid.min.js', 'media/mermaid.min.js')\"",
+    "watch": "tsc -p . --watch",
+    "lint": "biome check .",
+    "format": "biome format --write src test",
+    "test": "vitest run --coverage",
+    "package": "vsce package",
+    "prepare": "husky",
+    "vscode:prepublish": "npm run build"
+  },
+  "dependencies": {
+    "@salesforce/core": "9.6.0",
+    "sf-flow-coverage": "0.16.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@commitlint/cli": "21.2.4",
+    "@commitlint/config-conventional": "21.2.4",
+    "@types/node": "22.20.8",
+    "@types/vscode": "1.150.0",
+    "@vitest/coverage-v8": "5.1.2",
+    "@vscode/vsce": "4.1.1",
+    "husky": "9.1.7",
+    "lint-staged": "17.6.2",
+    "mermaid": "12.4.1",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  },
+  "type": "commonjs"
+}

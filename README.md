@@ -1,0 +1,65 @@
+# SF Flow Coverage for VS Code
+
+[![License](https://img.shields.io/badge/License-MIT-yellow.svg)](https://raw.githubusercontent.com/mcarvin8/sf-flow-coverage-vscode/refs/heads/main/LICENSE.md)
+[![codecov](https://codecov.io/gh/mcarvin8/sf-flow-coverage-vscode/graph/badge.svg)](https://codecov.io/gh/mcarvin8/sf-flow-coverage-vscode)
+
+See which Salesforce Flows each Apex test method runs, right above the test you're writing.
+
+Salesforce records which Flow elements each test method reached. This extension shows that above each `@IsTest` method, and opens the Flow's diagram beside the test with each element marked as run by this test, by other tests, or by none. You can see which decision outcome or fault path still needs a test without leaving the editor.
+
+It reads coverage with [sf-flow-coverage](https://github.com/mcarvin8/sf-flow-coverage), the CLI plugin that measures Flow coverage the way Salesforce does for deploying Flows as active.
+
+<!-- TABLE OF CONTENTS -->
+<details>
+  <summary>Table of Contents</summary>
+
+  - [Requirements](#requirements)
+  - [Install](#install)
+  - [Usage](#usage)
+  - [Settings](#settings)
+  - [Issues](#issues)
+  - [License](#license)
+</details>
+
+---
+
+## Requirements
+
+- A Salesforce DX project open in VS Code, signed in to an org with the [Salesforce CLI](https://developer.salesforce.com/tools/salesforcecli), and a default org (`sf config set target-org <alias>`) or the `sfFlowCoverage.targetOrg` setting. The sf-flow-coverage plugin itself doesn't need to be installed.
+- Flow coverage in that org: run the tests with code coverage, for example `sf apex run test --code-coverage --test-level RunLocalTests`. Deployments don't record it.
+
+## Install
+
+Search for **SF Flow Coverage** in the Extensions view, or install the `.vsix` from a [GitHub release](https://github.com/mcarvin8/sf-flow-coverage-vscode/releases) with **Extensions: Install from VSIX…**.
+
+## Usage
+
+Open an Apex test class. Above the class, a label names the org and how many of its test methods run Flows. Above each test method, a label names each Flow it runs and how many of its elements, for example `Account_Flow: 4 of 9 elements`, or says it runs none.
+
+Click a Flow's label to open its diagram beside the test:
+
+| Mark | Meaning |
+| --- | --- |
+| ✅ | This test runs the element. |
+| 🔷 | Only other tests run it. |
+| ❌ | No test runs it. |
+
+The labels show the coverage the org recorded at the last test run with code coverage. After running tests again, click the label above the class, or run **SF Flow Coverage: Refresh**.
+
+Each method's Flows are each Flow's active version, or its latest version when none is active.
+
+## Settings
+
+| Setting | Default | Description |
+| --- | --- | --- |
+| `sfFlowCoverage.targetOrg` | (empty) | Org alias or username to read Flow test coverage from. Empty uses the project's default org. |
+
+## Issues
+
+Bugs or feature requests? Submit an [issue](https://github.com/mcarvin8/sf-flow-coverage-vscode/issues). For problems with the coverage numbers, use the [plugin's issues](https://github.com/mcarvin8/sf-flow-coverage/issues).
+
+---
+
+## License
+
+[MIT](LICENSE.md)
