@@ -2,7 +2,7 @@
   "name": "sf-flow-coverage-vscode",
   "displayName": "SF Flow Coverage",
   "description": "See which Salesforce Flows each Apex test method runs, right above the test, and open a Flow's diagram with each element marked as run by this test, by other tests, or by none.",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "publisher": "mcarvin8",
   "license": "MIT",
   "author": "Matt Carvin",
