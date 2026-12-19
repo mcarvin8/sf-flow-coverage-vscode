@@ -56,7 +56,10 @@ type SfComponent = {
   type?: string;
   componentType?: string;
   state?: string;
+  /** In details.componentFailures. */
   problem?: string;
+  /** In files, as the Salesforce CLI gives it, ending with (line:column). */
+  error?: string;
   filePath?: string;
   fileName?: string;
   lineNumber?: number | string;
@@ -83,7 +86,10 @@ function failure(component: SfComponent): DeployFailure {
   return {
     fullName: component.fullName ?? '',
     type: component.type ?? component.componentType ?? '',
-    problem: (component.problem ?? 'Failed').replace(/\s+/g, ' ').trim(),
+    problem: (component.problem ?? component.error ?? 'Failed')
+      .replace(/\s+/g, ' ')
+      .replace(/\s*\(\d+:\d+\)$/, '')
+      .trim(),
     filePath: component.filePath ?? component.fileName,
     line: number(component.lineNumber),
     column: number(component.columnNumber),
