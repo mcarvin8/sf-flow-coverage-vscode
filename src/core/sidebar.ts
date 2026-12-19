@@ -35,6 +35,7 @@ export type SidebarMessage =
   | { type: 'scaffold'; flowNames: string[] }
   | { type: 'runLocalTests' }
   | { type: 'runTestClass'; className: string }
+  | { type: 'deployAndRunTestClass'; className: string }
   | { type: 'openFile'; path: string }
   | { type: 'openFlow'; flowName: string; counted: boolean }
   | { type: 'openTestFlow'; className: string; methodName: string; flowName: string };
@@ -113,7 +114,7 @@ function testClassSection(testClass: OpenTestClass, running: boolean | undefined
     .join('');
   return `<details open class="group test-class">
   <summary><span>Open test · <span class="class-name">${escapeHtml(testClass.name)}</span></span><span class="count">${plural(testClass.methods.length, 'method')}</span></summary>
-  ${running ? '' : `<button class="link run" data-message="${data({ type: 'runTestClass', className: testClass.name })}" title="Run ${escapeHtml(testClass.name)} in the org with code coverage, then refresh">▶ Run with coverage</button>`}
+  ${running ? '' : `<div class="run-actions"><button class="link run" data-message="${data({ type: 'runTestClass', className: testClass.name })}" title="Run ${escapeHtml(testClass.name)} in the org with code coverage, then refresh">▶ Run with coverage</button><button class="link run" data-message="${data({ type: 'deployAndRunTestClass', className: testClass.name })}" title="Deploy ${escapeHtml(testClass.name)} to the org, then run it with code coverage. Not to production orgs.">⇧ Deploy &amp; run</button></div>`}
   ${methods}
 </details>`;
 }
@@ -264,6 +265,8 @@ const CSS = `
     .icon:focus-visible, .link:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
     .link { display: block; margin: 2px 0 0 12px; }
     .link.run { margin: 0 0 4px 0; }
+    .run-actions { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 4px 0; }
+    .run-actions .link.run { margin: 0; }
     .last-run { margin-top: 4px; }
     .row .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .count { color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; }

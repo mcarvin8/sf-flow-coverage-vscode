@@ -3,6 +3,7 @@ import { relative, resolve } from 'node:path';
 import * as vscode from 'vscode';
 import { findTestClass } from './core/apexTests.js';
 import { type ConnectedOrg, TestCoverageCache } from './core/coverage.js';
+import { type DeployFailure, deployFailureLines, deployGate } from './core/deploy.js';
 import { diagramHtml, flowHtml, type WebviewAssets } from './core/diagramHtml.js';
 import { type FlowFileMarks, flowFileMarks } from './core/flowMarks.js';
 import { classLens, methodLenses } from './core/lenses.js';
@@ -10,12 +11,14 @@ import { canScaffold, scaffoldableFlows, scaffoldSummary } from './core/scaffold
 import { type OpenTestClass, type SidebarMessage, type SidebarState, sidebarHtml } from './core/sidebar.js';
 import { type StatusBarView, statusBarMessage, statusBarView } from './core/statusBar.js';
 import { failureLines, outcomeText, progressText, runTests, type TestRunRequest } from './core/testRun.js';
-import { connectOrg, flowcov, targetOrg } from './org.js';
+import { connectOrg, deploySource, flowcov, targetOrg } from './org.js';
 
 const NAME = 'SF Flow Coverage';
 
 let output: vscode.OutputChannel;
 let extensionUri: vscode.Uri;
+/** Where the org refused a deployed class, in the Problems panel. */
+let deployProblems: vscode.DiagnosticCollection;
 /** One reader per workspace folder, made on first use and dropped on refresh or a settings change. */
 const caches = new Map<string, { org: string; cache: TestCoverageCache }>();
 const coverageChanged = new vscode.EventEmitter<void>();
@@ -28,11 +31,13 @@ class NoOrgError extends Error {}
 export function activate(context: vscode.ExtensionContext): void {
   output = vscode.window.createOutputChannel(NAME);
   extensionUri = context.extensionUri;
+  deployProblems = vscode.languages.createDiagnosticCollection('SF Flow Coverage deploy');
   const sidebar = new Sidebar();
   const statusBar = new StatusBar();
   const flowFiles = new FlowFileMarker(context.extensionUri);
   context.subscriptions.push(
     output,
+    deployProblems,
     coverageChanged,
     statusBar,
     flowFiles,
@@ -58,6 +63,11 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand('sfFlowCoverage.runTestClass', (folder: string, className: string) =>
       runInOrg(folderOf(vscode.Uri.parse(folder)), { kind: 'classes', classNames: [className] }),
+    ),
+    vscode.commands.registerCommand(
+      'sfFlowCoverage.deployAndRunTestClass',
+      (folder: string, file: string, className: string) =>
+        deployAndRun(folderOf(vscode.Uri.parse(folder)), vscode.Uri.parse(file), className),
     ),
     vscode.commands.registerCommand('sfFlowCoverage.showDiagram', (folder: string, ...ref: [string, string, string]) =>
       showTestFlow(vscode.Uri.parse(folder), ...ref),
@@ -220,6 +230,11 @@ class Sidebar implements vscode.WebviewViewProvider {
       case 'runTestClass':
         runInOrg(folder, { kind: 'classes', classNames: [message.className] });
         break;
+      case 'deployAndRunTestClass': {
+        const file = vscode.window.activeTextEditor?.document.uri;
+        if (file) deployAndRun(folder, file, message.className);
+        break;
+      }
       case 'openFile':
         vscode.window.showTextDocument(vscode.Uri.joinPath(folder.uri, message.path));
         break;
@@ -312,8 +327,11 @@ async function confirmRun(org: string, request: TestRunRequest, production: bool
   return choice === run;
 }
 
-/** Runs tests in the org with code coverage, shows their progress, and refreshes the coverage when they end. */
-async function runInOrg(folder: vscode.WorkspaceFolder, request: TestRunRequest): Promise<void> {
+/**
+ * Runs tests in the org with code coverage, shows their progress, and refreshes the coverage when they end.
+ * `confirmed` skips asking, when the user already confirmed a production org for this run.
+ */
+async function runInOrg(folder: vscode.WorkspaceFolder, request: TestRunRequest, confirmed = false): Promise<void> {
   const key = folder.uri.toString();
   const what = request.kind === 'local' ? 'the local tests' : request.classNames.join(', ');
   if (running.has(key)) {
@@ -323,7 +341,7 @@ async function runInOrg(folder: vscode.WorkspaceFolder, request: TestRunRequest)
   try {
     const { org, cache } = await cacheFor(folder);
     const tests = await cache.tests();
-    if (!(await confirmRun(org, request, await tests.isProduction(), what))) return;
+    if (!confirmed && !(await confirmRun(org, request, await tests.isProduction(), what))) return;
     running.add(key);
     coverageChanged.fire();
     let outcome: Awaited<ReturnType<typeof runTests>>;
@@ -361,6 +379,101 @@ async function runInOrg(folder: vscode.WorkspaceFolder, request: TestRunRequest)
   } catch (error) {
     const message = log('Test run', error);
     vscode.window.showErrorMessage(`${NAME}: the tests couldn't be run. ${message}`);
+  }
+}
+
+/** Shows where the org refused deployed files in the Problems panel, replacing what the last deploy of them showed. */
+function showDeployProblems(folder: vscode.WorkspaceFolder, files: vscode.Uri[], failures: readonly DeployFailure[]) {
+  for (const file of files) deployProblems.delete(file);
+  const byFile = new Map<string, { uri: vscode.Uri; diagnostics: vscode.Diagnostic[] }>();
+  for (const failure of failures) {
+    const uri = failure.filePath ? vscode.Uri.file(resolve(folder.uri.fsPath, failure.filePath)) : files[0];
+    if (!uri) continue;
+    const line = Math.max((failure.line ?? 1) - 1, 0);
+    const column = Math.max((failure.column ?? 1) - 1, 0);
+    const diagnostic = new vscode.Diagnostic(new vscode.Range(line, column, line, column), failure.problem);
+    diagnostic.source = 'Deploy';
+    const entry = byFile.get(uri.toString()) ?? { uri, diagnostics: [] };
+    entry.diagnostics.push(diagnostic);
+    byFile.set(uri.toString(), entry);
+  }
+  for (const { uri, diagnostics } of byFile.values()) deployProblems.set(uri, diagnostics);
+}
+
+/**
+ * Deploys a test class to the org, then runs it with code coverage. A sandbox, scratch org or trial deploys
+ * straight away; production is refused unless sfFlowCoverage.allowProductionDeploy is on, and then asks
+ * for the org's name to be typed.
+ */
+async function deployAndRun(folder: vscode.WorkspaceFolder, file: vscode.Uri, className: string): Promise<void> {
+  const key = folder.uri.toString();
+  if (running.has(key)) {
+    vscode.window.showInformationMessage(`${NAME}: tests are already running for this project. Wait for them to end.`);
+    return;
+  }
+  try {
+    const { org, cache } = await cacheFor(folder);
+    const tests = await cache.tests();
+    const production = await tests.isProduction();
+    const allowed = vscode.workspace.getConfiguration('sfFlowCoverage', folder).get<boolean>('allowProductionDeploy');
+    const gate = deployGate(production, allowed === true);
+    if (gate === 'blocked') {
+      vscode.window.showErrorMessage(
+        `${NAME}: ${org} is a production org. Deploy & Run only deploys to sandboxes and scratch orgs.`,
+        {
+          modal: true,
+          detail:
+            'Deploy test classes to production through your release process. To deploy from here anyway, turn on sfFlowCoverage.allowProductionDeploy.',
+        },
+      );
+      return;
+    }
+    if (gate === 'confirm') {
+      const typed = await vscode.window.showInputBox({
+        title: `Deploy ${className} to production`,
+        prompt: `${org} is a production org. Type ${org} to deploy ${className} to it and run it.`,
+        placeHolder: org,
+        ignoreFocusOut: true,
+        validateInput: (value) => (value === org || value === '' ? undefined : `Type ${org} exactly.`),
+      });
+      if (typed !== org) return;
+    }
+    const document = vscode.workspace.textDocuments.find((d) => d.uri.toString() === file.toString());
+    if (document?.isDirty && !(await document.save())) return;
+    const files = [file, file.with({ path: `${file.path}-meta.xml` })];
+    running.add(key);
+    coverageChanged.fire();
+    let outcome: Awaited<ReturnType<typeof deploySource>>;
+    try {
+      outcome = await vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Notification, title: `${NAME}: deploying ${className} to ${org}…` },
+        () => deploySource([relative(folder.uri.fsPath, file.fsPath)], org, folder.uri.fsPath),
+      );
+    } finally {
+      running.delete(key);
+      coverageChanged.fire();
+    }
+    showDeployProblems(folder, files, outcome.success ? [] : outcome.failures);
+    if (!outcome.success) {
+      const lines = deployFailureLines(outcome.failures);
+      output.appendLine(
+        `${new Date().toLocaleTimeString()} Deploy of ${className} to ${org} failed: ${outcome.message}`,
+      );
+      for (const line of lines) output.appendLine(`  ${line}`);
+      const items = lines.length ? ['Show Problems', 'Show Output'] : ['Show Output'];
+      vscode.window
+        .showErrorMessage(`${NAME}: ${className} couldn't be deployed to ${org}: ${outcome.message}.`, ...items)
+        .then((choice) => {
+          if (choice === 'Show Problems') vscode.commands.executeCommand('workbench.actions.view.problems');
+          else if (choice) output.show();
+        });
+      return;
+    }
+    output.appendLine(`${new Date().toLocaleTimeString()} Deployed ${className} to ${org}.`);
+    await runInOrg(folder, { kind: 'classes', classNames: [className] }, production);
+  } catch (error) {
+    const message = log('Deploy', error);
+    vscode.window.showErrorMessage(`${NAME}: ${className} couldn't be deployed. ${message}`);
   }
 }
 
@@ -572,6 +685,16 @@ class FlowCoverageLenses implements vscode.CodeLensProvider {
         arguments: [folder.uri.toString(), testClass.name],
       }),
     ];
+    if (!running.has(folder.uri.toString())) {
+      lenses.push(
+        new vscode.CodeLens(at(testClass.line), {
+          title: '$(cloud-upload) Deploy & run',
+          tooltip: `Deploy ${testClass.name} to ${org}, then run it with code coverage. Not to production orgs.`,
+          command: 'sfFlowCoverage.deployAndRunTestClass',
+          arguments: [folder.uri.toString(), document.uri.toString(), testClass.name],
+        }),
+      );
+    }
     for (const method of testClass.methods) {
       const coverage = await cache.method(testClass.name, method.name);
       for (const lens of methodLenses(coverage)) {

@@ -80,11 +80,19 @@ A notification shows how many test methods have run, with **Cancel** to abort th
 
 Running every local test asks first, since it can take a long time and replaces the org's coverage with this run's. In production, any run asks first.
 
+### Deploy & run
+
+**Deploy & run**, beside **Run with coverage** above a test class or under the sidebar's Open test, saves the class, deploys it to the org with the Salesforce CLI (`sf project deploy start --source-dir`), and then runs it with code coverage. Use it after writing or [scaffolding](#scaffold-a-test) a test locally. It needs the [Salesforce CLI](https://developer.salesforce.com/tools/salesforcecli) on the PATH.
+
+If the org refuses the class, the problems are shown in the Problems panel at their lines and listed in the output panel, and the tests don't run.
+
+It deploys to sandboxes, scratch orgs and trial orgs. A production org is refused: deploy to production through your release process. To deploy to production from here anyway, turn on `sfFlowCoverage.allowProductionDeploy`, which then asks you to type the org's name first.
+
 ### Scaffold a test
 
 For a Flow no test runs, click **+ Test** beside it in the sidebar, **Scaffold an Apex test** on its page, or **Scaffold tests for all** under the sidebar's No test group. The command **SF Flow Coverage: Scaffold Tests for Flows with No Test** lets you pick the Flows from a list.
 
-Each writes an Apex test class to the project, as `sf flowcov scaffold --target-org` does: it reads the Flow's file, and reads the org's required fields, validation rules, lookup filters, email alert recipients, and the picklist values each record type allows, so the records the test inserts meet them where they can. A single new class opens in the editor. Fill in its TODOs, deploy it, and run it with code coverage to see its Flow coverage. A class that already exists isn't overwritten. Managed package Flows are left out, since the project has no file for them.
+Each writes an Apex test class to the project, as `sf flowcov scaffold --target-org` does: it reads the Flow's file, and reads the org's required fields, validation rules, lookup filters, email alert recipients, and the picklist values each record type allows, so the records the test inserts meet them where they can. A single new class opens in the editor. Fill in its TODOs, then click [**Deploy & run**](#deploy--run) above it to see its Flow coverage. A class that already exists isn't overwritten. Managed package Flows are left out, since the project has no file for them.
 
 ### Flow files
 
@@ -105,6 +113,7 @@ The status bar shows the org's Flow coverage as Salesforce calculates it for dep
 | `sfFlowCoverage.targetOrg` | (empty) | Org alias or username to read Flow test coverage from. Empty uses the project's default org. |
 | `sfFlowCoverage.flowFileMarks` | `true` | Mark each element of an open `.flow-meta.xml` file as run by a test or by none. |
 | `sfFlowCoverage.statusBar` | `true` | Show the org's Flow coverage in the status bar. |
+| `sfFlowCoverage.allowProductionDeploy` | `false` | Let **Deploy & run** deploy to a production org, after you type its name. |
 | `sfFlowCoverage.ledgerDir` | `flow-ledger` | Folder of the Flow ledger, relative to the project. Drift compares the org's latest snapshot there with source, and **Take snapshot** saves new ones there. |
 
 ## Issues
