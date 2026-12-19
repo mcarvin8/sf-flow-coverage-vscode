@@ -737,13 +737,13 @@ describe('scaffold', () => {
   it('sums up one class with its TODOs, and the class to open', () => {
     expect(scaffoldSummary(scaffoldResult({ created: [createdTest('Case_Escalation', 3)] }))).toEqual({
       message:
-        'Created Case_Escalation_FlowTest for Case_Escalation with 3 TODOs to fill in. Deploy it and run it with code coverage to see its Flow coverage.',
+        'Created Case_Escalation_FlowTest for Case_Escalation with 3 TODOs to fill in. Use Deploy & run above the class to deploy it and see its Flow coverage.',
       warnings: [],
       files: ['/p/classes/Case_Escalation_FlowTest.cls'],
     });
     expect(scaffoldSummary(scaffoldResult({ created: [createdTest('A', 1)] })).message).toContain('with 1 TODO to');
     expect(scaffoldSummary(scaffoldResult({ created: [createdTest('A', 0)] })).message).toBe(
-      'Created A_FlowTest for A. Deploy it and run it with code coverage to see its Flow coverage.',
+      'Created A_FlowTest for A. Use Deploy & run above the class to deploy it and see its Flow coverage.',
     );
   });
 
@@ -756,7 +756,7 @@ describe('scaffold', () => {
       }),
     );
     expect(summary.message).toBe(
-      'Created 2 test classes with 3 TODOs to fill in. Deploy them and run them with code coverage to see their Flow coverage.',
+      'Created 2 test classes with 3 TODOs to fill in. Use Deploy & run above each class to deploy it and see its Flow coverage.',
     );
     expect(summary.files).toHaveLength(2);
     expect(summary.warnings).toEqual([
@@ -925,6 +925,8 @@ describe('sidebar test runs', () => {
     expect(html).toContain('>▶ Run with coverage</button>');
     expect(html).toContain('>Run local tests</button>');
     expect(messages(html)).toContainEqual({ type: 'runTestClass', className: 'AccountFlowTest' });
+    expect(html).toContain('>⇧ Deploy &amp; run</button>');
+    expect(messages(html)).toContainEqual({ type: 'deployAndRunTestClass', className: 'AccountFlowTest' });
     expect(messages(html)).toContainEqual({ type: 'runLocalTests' });
   });
 
@@ -932,6 +934,7 @@ describe('sidebar test runs', () => {
     const here = ready({ testClass, running: true, lastRun: { running: true } });
     expect(here).toContain('Running tests in the org…');
     expect(here).not.toContain('Run with coverage');
+    expect(here).not.toContain('Deploy &amp; run');
     expect(here).not.toContain('Run local tests');
     expect(ready({ lastRun: { running: true } })).toContain('Tests are running in the org. Refresh when they finish.');
     expect(ready({ lastRun: { running: false } })).toContain('No test runs in the org yet');

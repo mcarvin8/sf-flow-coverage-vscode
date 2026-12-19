@@ -83,6 +83,10 @@
       {
         "command": "sfFlowCoverage.runTestClass",
         "title": "SF Flow Coverage: Run Test Class with Coverage"
+      },
+      {
+        "command": "sfFlowCoverage.deployAndRunTestClass",
+        "title": "SF Flow Coverage: Deploy and Run Test Class with Coverage"
       }
     ],
     "menus": {
@@ -97,6 +101,10 @@
         },
         {
           "command": "sfFlowCoverage.runTestClass",
+          "when": "false"
+        },
+        {
+          "command": "sfFlowCoverage.deployAndRunTestClass",
           "when": "false"
         }
       ],
@@ -130,6 +138,12 @@
           "type": "boolean",
           "default": true,
           "description": "Mark each element of an open .flow-meta.xml file in the gutter as run by a test or by none, with a coverage summary above the file."
+        },
+        "sfFlowCoverage.allowProductionDeploy": {
+          "type": "boolean",
+          "default": false,
+          "scope": "resource",
+          "description": "Let Deploy & run deploy a test class to a production org, after you type the org's name. Off, it deploys only to sandboxes, scratch orgs and trials."
         }
       }
     }

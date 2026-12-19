@@ -29,8 +29,8 @@ export function scaffoldSummary(result: ScaffoldResult): ScaffoldSummary {
   if (message) {
     message +=
       result.created.length === 1
-        ? ' Deploy it and run it with code coverage to see its Flow coverage.'
-        : ' Deploy them and run them with code coverage to see their Flow coverage.';
+        ? ' Use Deploy & run above the class to deploy it and see its Flow coverage.'
+        : ' Use Deploy & run above each class to deploy it and see its Flow coverage.';
   }
   const warnings = [
     ...result.skipped.map((skip) => `Skipped ${skip.flowName}: ${skip.reason}`),
