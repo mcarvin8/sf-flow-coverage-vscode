@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/mcarvin8/sf-flow-coverage-vscode/compare/v0.3.0...v0.4.0) (2026-12-19)
+
+
+### Features
+
+* deploy a test class to a sandbox or scratch org and run it with coverage ([#16](https://github.com/mcarvin8/sf-flow-coverage-vscode/issues/16)) ([197ec34](https://github.com/mcarvin8/sf-flow-coverage-vscode/commit/197ec34de18c54c7978cfdb5c4d2b8c49b061361))
+
 ## [0.3.0](https://github.com/mcarvin8/sf-flow-coverage-vscode/compare/v0.2.1...v0.3.0) (2026-12-13)
 
 
