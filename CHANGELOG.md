@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/mcarvin8/sf-flow-coverage-vscode/compare/v0.4.0...v0.4.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **deps:** update sf-flow-coverage to 0.18.1 ([#18](https://github.com/mcarvin8/sf-flow-coverage-vscode/issues/18)) ([e14c03c](https://github.com/mcarvin8/sf-flow-coverage-vscode/commit/e14c03cb2973e39b334ffe4f50e98f0e851bff8c))
+
 ## [0.4.0](https://github.com/mcarvin8/sf-flow-coverage-vscode/compare/v0.3.0...v0.4.0) (2026-12-19)
 
 
