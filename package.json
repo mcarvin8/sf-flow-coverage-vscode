@@ -160,7 +160,7 @@
   },
   "dependencies": {
     "@salesforce/core": "9.6.0",
-    "sf-flow-coverage": "0.18.0"
+    "sf-flow-coverage": "0.18.1"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
