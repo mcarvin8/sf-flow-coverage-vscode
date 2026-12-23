@@ -3,11 +3,7 @@
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](https://raw.githubusercontent.com/mcarvin8/sf-flow-coverage-vscode/refs/heads/main/LICENSE.md)
 [![codecov](https://codecov.io/gh/mcarvin8/sf-flow-coverage-vscode/graph/badge.svg)](https://codecov.io/gh/mcarvin8/sf-flow-coverage-vscode)
 
-See which Salesforce Flows each Apex test method runs, right above the test you're writing.
-
-Salesforce records which Flow elements each test method reached. This extension shows that above each `@IsTest` method, and opens the Flow's diagram beside the test with each element marked as run by this test, by other tests, or by none. You can see which decision outcome or fault path still needs a test without leaving the editor.
-
-It reads coverage with [sf-flow-coverage](https://github.com/mcarvin8/sf-flow-coverage), the CLI plugin that measures Flow coverage the way Salesforce does for deploying Flows as active.
+Get your Salesforce org ready to deploy Flows as active from VS code.
 
 ![A test class with labels above each test method, a Flow's diagram beside it, and the Flow Coverage sidebar](images/overview.png)
 
